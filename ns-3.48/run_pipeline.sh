@@ -32,16 +32,18 @@ echo "=================================================================="
 cp "$VIDEO_Y4M" "$OUT_DIR/akiyo_cif.y4m"
 cd "$OUT_DIR"
 
-# YUV bruto original e MP4 codificado sem perdas de rede
+# YUV bruto original e MP4 codificado em H.264 (libx264 500 kbps, sem B-frames, GOP 30)
 ffmpeg -y -v panic -i "akiyo_cif.y4m" -pix_fmt yuv420p "akiyo_cif.yuv"
-ffmpeg -y -v panic -i "akiyo_cif.y4m" -c:v mpeg4 -q:v 4 -bf 0 -g 30 -an "akiyo_cif.mp4"
-MP4Box -hint -mtu "$PACKET_SIZE" "akiyo_cif.mp4" >/dev/null 2>&1
-mp4trace -f -s 10.1.1.2 4000 "$PACKET_SIZE" "akiyo_cif.mp4" > "st_akiyo_cif.st"
+ffmpeg -y -v panic -i "akiyo_cif.y4m" -c:v libx264 -b:v 500k -bf 0 -g 30 -an "akiyo_h264.mp4"
+cp -f "akiyo_h264.mp4" "akiyo_cif.mp4" 2>/dev/null || true
+MP4Box -hint -mtu "$PACKET_SIZE" "akiyo_h264.mp4" >/dev/null 2>&1
+mp4trace -f -s 10.1.1.2 4000 "$PACKET_SIZE" "akiyo_h264.mp4" > "st_akiyo_h264.st"
+cp -f "st_akiyo_h264.st" "st_akiyo_cif.st" 2>/dev/null || true
 
-# Gera PSNR de referencia (video codificado sem perdas vs YUV bruto) para o calculo de MOS
-ffmpeg -y -v panic -i "akiyo_cif.mp4" -pix_fmt yuv420p "akiyo_cif_enc.yuv"
-psnr "$VIDEO_WIDTH" "$VIDEO_HEIGHT" 420 "akiyo_cif.yuv" "akiyo_cif_enc.yuv" > "psnr_ref.txt"
-echo "   [OK] Trace gerado: st_akiyo_cif.st ($(wc -l < st_akiyo_cif.st) frames) + psnr_ref.txt"
+# Gera PSNR de referencia (video codificado H.264 vs YUV bruto) para o calculo de MOS
+ffmpeg -y -v panic -i "akiyo_h264.mp4" -pix_fmt yuv420p "akiyo_h264_enc.yuv"
+psnr "$VIDEO_WIDTH" "$VIDEO_HEIGHT" 420 "akiyo_cif.yuv" "akiyo_h264_enc.yuv" > "psnr_ref.txt"
+echo "   [OK] Trace H.264 gerado: st_akiyo_h264.st ($(wc -l < st_akiyo_h264.st) frames) + psnr_ref.txt"
 
 echo ""
 echo "=================================================================="

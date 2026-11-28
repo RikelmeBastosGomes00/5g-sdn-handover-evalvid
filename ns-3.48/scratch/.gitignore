@@ -6,6 +6,9 @@
 !subdir/
 !nested-subdir/
 
-# Nossos cenários 5G + SDN + EvalVid
+# Nossos cenários 5G + SDN + EvalVid + Energia (Tema 4)
 !sdn-5g-handover-evalvid.cc
 !sdn-5g-handover-pbr-h264.cc
+!sdn-5g-energy-qoe.cc
+!sdn-5g-energy-baseline.cc
+!sdn-5g-energy-sdn.cc

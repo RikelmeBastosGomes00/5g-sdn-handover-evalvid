@@ -9,6 +9,8 @@ services:
     container_name: ns3-sim
     volumes:
       - ./results:/sim/ns-3.48/results         # Resultados persistentes
+      - ./ns-3.48/scratch:/sim/ns-3.48/scratch # Cenários scratch em tempo real
+      - ./entrypoint.sh:/entrypoint.sh         # Entrypoint atualizado
     working_dir: /sim/ns-3.48
     stdin_open: true
     tty: true
