@@ -1,18 +1,32 @@
 name: Run 5G SDN Simulation
 
 on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - "README.md"
+      - "*.pdf"
   workflow_dispatch:
     inputs:
       experimento:
-        description: "Experimento para executar"
+        description: "Experimento ou cenário para executar"
         required: true
         default: "tema4"
         type: choice
         options:
           - tema4
           - tema4-rapido
+          - baseline
+          - sdn
           - pipeline
           - pbr-h264
+          - custom
+      cenario_customizado:
+        description: "Se escolheu 'custom', informe o cenário do scratch (ex: sdn-5g-energy-qoe --enableSdn=1)"
+        required: false
+        default: ""
+        type: string
 
 jobs:
   simulate:
@@ -49,14 +63,25 @@ jobs:
           chmod -R 777 results
           chmod +x run_energy_qoe_experiment.sh run_tema4_experiment.sh run_pipeline.sh run_pbr_h264_experiment.sh entrypoint.sh
 
-      - name: Executar experimento (${{ inputs.experimento }})
+      - name: Verificar container e cenários disponíveis
         run: |
-          case "${{ inputs.experimento }}" in
+          docker compose run --rm ns3-sim bash -c "ls -la /sim/ns-3.48/scratch"
+
+      - name: Executar cenário/experimento (${{ inputs.experimento || 'tema4' }})
+        run: |
+          EXP="${{ inputs.experimento || 'tema4' }}"
+          case "$EXP" in
             tema4)
               ./run_energy_qoe_experiment.sh
               ;;
             tema4-rapido)
               ./run_tema4_experiment.sh
+              ;;
+            baseline)
+              docker compose run --rm ns3-sim ./ns3 run "sdn-5g-energy-baseline --traceFile=st_akiyo_h264.st" | tee results/baseline.log
+              ;;
+            sdn)
+              docker compose run --rm ns3-sim ./ns3 run "sdn-5g-energy-sdn --traceFile=st_akiyo_h264.st" | tee results/sdn.log
               ;;
             pipeline)
               docker compose run --rm ns3-sim ./run_pipeline.sh
@@ -64,12 +89,19 @@ jobs:
             pbr-h264)
               docker compose run --rm ns3-sim ./run_pbr_h264_experiment.sh
               ;;
+            custom)
+              if [ -z "${{ inputs.cenario_customizado }}" ]; then
+                echo "Erro: informe 'cenario_customizado' ao selecionar 'custom'."
+                exit 1
+              fi
+              docker compose run --rm ns3-sim ./ns3 run "${{ inputs.cenario_customizado }}" | tee results/custom.log
+              ;;
           esac
 
       - name: Publicar resultados como Artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: results-${{ inputs.experimento }}-run-${{ github.run_number }}
+          name: results-${{ inputs.experimento || 'tema4' }}-run-${{ github.run_number }}
           path: results/
           retention-days: 30
