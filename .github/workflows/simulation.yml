@@ -73,17 +73,16 @@ jobs:
       - name: Gerar trace H.264 akiyo_cif (EvalVid)
         run: |
           docker compose run --rm ns3-sim bash -c '
+            set -e
             mkdir -p /sim/ns-3.48/results/tema4_energia_qoe
-            if [ ! -f /sim/ns-3.48/results/tema4_energia_qoe/st_akiyo_h264.st ]; then
-              ffmpeg -y -stream_loop 1 -i /sim/videos/akiyo_cif.y4m \
-                -c:v libx264 -profile:v baseline -g 30 -bf 0 -b:v 500k -f h264 \
-                /sim/ns-3.48/results/tema4_energia_qoe/akiyo_h264.264 2>/dev/null
-              MP4Box -add /sim/ns-3.48/results/tema4_energia_qoe/akiyo_h264.264 \
-                -fps 30 -new /sim/ns-3.48/results/tema4_energia_qoe/akiyo_h264.mp4 2>/dev/null
-              MP4Box -hint /sim/ns-3.48/results/tema4_energia_qoe/akiyo_h264.mp4 2>/dev/null
-              mp4trace -f -s 127.0.0.1 12346 /sim/ns-3.48/results/tema4_energia_qoe/akiyo_h264.mp4 \
-                > /sim/ns-3.48/results/tema4_energia_qoe/st_akiyo_h264.st 2>/dev/null || true
+            if [ ! -s /sim/ns-3.48/results/tema4_energia_qoe/st_akiyo_h264.st ]; then
+              ffmpeg -y -v error -stream_loop 1 -i /sim/ns-3.48/akiyo_cif.y4m \
+                -c:v libx264 -profile:v baseline -b:v 500k -bf 0 -g 30 -an /tmp/akiyo_h264.mp4
+              MP4Box -hint -mtu 1024 /tmp/akiyo_h264.mp4
+              mp4trace -f -s 10.1.1.2 4000 1024 /tmp/akiyo_h264.mp4 \
+                > /sim/ns-3.48/results/tema4_energia_qoe/st_akiyo_h264.st
             fi
+            test -s /sim/ns-3.48/results/tema4_energia_qoe/st_akiyo_h264.st
             wc -l /sim/ns-3.48/results/tema4_energia_qoe/st_akiyo_h264.st
           '
 
@@ -126,17 +125,16 @@ jobs:
       - name: Gerar trace H.264 akiyo_cif (EvalVid)
         run: |
           docker compose run --rm ns3-sim bash -c '
+            set -e
             mkdir -p /sim/ns-3.48/results/tema4_energia_qoe
-            if [ ! -f /sim/ns-3.48/results/tema4_energia_qoe/st_akiyo_h264.st ]; then
-              ffmpeg -y -stream_loop 1 -i /sim/videos/akiyo_cif.y4m \
-                -c:v libx264 -profile:v baseline -g 30 -bf 0 -b:v 500k -f h264 \
-                /sim/ns-3.48/results/tema4_energia_qoe/akiyo_h264.264 2>/dev/null
-              MP4Box -add /sim/ns-3.48/results/tema4_energia_qoe/akiyo_h264.264 \
-                -fps 30 -new /sim/ns-3.48/results/tema4_energia_qoe/akiyo_h264.mp4 2>/dev/null
-              MP4Box -hint /sim/ns-3.48/results/tema4_energia_qoe/akiyo_h264.mp4 2>/dev/null
-              mp4trace -f -s 127.0.0.1 12346 /sim/ns-3.48/results/tema4_energia_qoe/akiyo_h264.mp4 \
-                > /sim/ns-3.48/results/tema4_energia_qoe/st_akiyo_h264.st 2>/dev/null || true
+            if [ ! -s /sim/ns-3.48/results/tema4_energia_qoe/st_akiyo_h264.st ]; then
+              ffmpeg -y -v error -stream_loop 1 -i /sim/ns-3.48/akiyo_cif.y4m \
+                -c:v libx264 -profile:v baseline -b:v 500k -bf 0 -g 30 -an /tmp/akiyo_h264.mp4
+              MP4Box -hint -mtu 1024 /tmp/akiyo_h264.mp4
+              mp4trace -f -s 10.1.1.2 4000 1024 /tmp/akiyo_h264.mp4 \
+                > /sim/ns-3.48/results/tema4_energia_qoe/st_akiyo_h264.st
             fi
+            test -s /sim/ns-3.48/results/tema4_energia_qoe/st_akiyo_h264.st
             wc -l /sim/ns-3.48/results/tema4_energia_qoe/st_akiyo_h264.st
           '
 
