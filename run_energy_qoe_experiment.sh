@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -e
+set -o pipefail
 
 # ==============================================================================
 # Script de Execução Automatizada - Tema 4: Eficiência Energética vs. QoE
@@ -21,33 +22,33 @@ echo "  Codec: H.264 (libx264 500 kbps, GOP 30, sem B-frames)"
 echo "=========================================================================="
 echo ""
 
-# 0. Preparar trace de vídeo H.264 (libx264 500k, -bf 0, -g 30, -an)
-echo ">>> [0/2] Garantindo codificação de vídeo H.264 (500 kbps)..."
+# 0. Preparar trace de vídeo H.264 (libx264 500k, -bf 0, -g 30, -an) no volume persistente ./results
+TRACE_IN_CONTAINER="/sim/ns-3.48/results/tema4_energia_qoe/st_akiyo_h264.st"
+echo ">>> [0/2] Garantindo codificação de vídeo H.264 (500 kbps, 600 frames)..."
 docker compose run --rm ns3-sim bash -c "
-    if [ ! -s st_akiyo_h264.st ]; then
-        echo 'Codificando akiyo_cif.y4m para akiyo_h264.mp4 (libx264 500k)...'
-        ffmpeg -y -v panic -stream_loop 1 -i akiyo_cif.y4m -c:v libx264 -b:v 500k -bf 0 -g 30 -an akiyo_h264.mp4
-        MP4Box -hint -mtu 1024 akiyo_h264.mp4 >/dev/null 2>&1
-        mp4trace -f -s 10.1.1.2 4000 1024 akiyo_h264.mp4 > st_akiyo_h264.st
-        cp -f st_akiyo_h264.st st_akiyo_cif.st 2>/dev/null || true
-        echo 'Trace st_akiyo_h264.st pronto.'
+    if [ ! -s '$TRACE_IN_CONTAINER' ]; then
+        echo 'Codificando akiyo_cif.y4m para /tmp/akiyo_h264.mp4 (libx264 500k)...'
+        ffmpeg -y -v panic -stream_loop 1 -i akiyo_cif.y4m -c:v libx264 -b:v 500k -bf 0 -g 30 -an /tmp/akiyo_h264.mp4
+        MP4Box -hint -mtu 1024 /tmp/akiyo_h264.mp4 >/dev/null 2>&1
+        mp4trace -f -s 10.1.1.2 4000 1024 /tmp/akiyo_h264.mp4 > '$TRACE_IN_CONTAINER'
+        echo 'Trace st_akiyo_h264.st pronto em $TRACE_IN_CONTAINER.'
     fi
-" 2>/dev/null || true
+"
 
 # 1. Executar Cenário 1: Sem SDN (Baseline)
 echo ""
 echo ">>> [1/2] Executando Cenário 1: SEM GERÊNCIA SDN (sdn-5g-energy-baseline)..."
-if ! docker compose run --rm ns3-sim ./ns3 run "sdn-5g-energy-baseline --nGnbs=10 --nUes=100 --bgRate=300kbps --simTime=16.0 --traceFile=st_akiyo_h264.st" 2>&1 | tee "$OUT_DIR/sim_sem_sdn.log"; then
+if ! docker compose run --rm ns3-sim ./ns3 run "sdn-5g-energy-baseline --nGnbs=10 --nUes=100 --bgRate=300kbps --simTime=16.0 --traceFile=$TRACE_IN_CONTAINER" 2>&1 | tee "$OUT_DIR/sim_sem_sdn.log"; then
     echo "Fallback para sdn-5g-energy-qoe..."
-    docker compose run --rm ns3-sim ./ns3 run "sdn-5g-energy-qoe --enableSdn=0 --nGnbs=10 --nUes=100 --bgRate=300kbps --simTime=16.0 --traceFile=st_akiyo_h264.st" 2>&1 | tee "$OUT_DIR/sim_sem_sdn.log"
+    docker compose run --rm ns3-sim ./ns3 run "sdn-5g-energy-qoe --enableSdn=0 --nGnbs=10 --nUes=100 --bgRate=300kbps --simTime=16.0 --traceFile=$TRACE_IN_CONTAINER" 2>&1 | tee "$OUT_DIR/sim_sem_sdn.log"
 fi
 
 # 2. Executar Cenário 2: Com SDN (Proposta)
 echo ""
 echo ">>> [2/2] Executando Cenário 2: COM GERÊNCIA SDN (sdn-5g-energy-sdn)..."
-if ! docker compose run --rm ns3-sim ./ns3 run "sdn-5g-energy-sdn --nGnbs=10 --nUes=100 --bgRate=300kbps --simTime=16.0 --traceFile=st_akiyo_h264.st" 2>&1 | tee "$OUT_DIR/sim_com_sdn.log"; then
+if ! docker compose run --rm ns3-sim ./ns3 run "sdn-5g-energy-sdn --nGnbs=10 --nUes=100 --bgRate=300kbps --simTime=16.0 --traceFile=$TRACE_IN_CONTAINER" 2>&1 | tee "$OUT_DIR/sim_com_sdn.log"; then
     echo "Fallback para sdn-5g-energy-qoe..."
-    docker compose run --rm ns3-sim ./ns3 run "sdn-5g-energy-qoe --enableSdn=1 --nGnbs=10 --nUes=100 --bgRate=300kbps --simTime=16.0 --traceFile=st_akiyo_h264.st" 2>&1 | tee "$OUT_DIR/sim_com_sdn.log"
+    docker compose run --rm ns3-sim ./ns3 run "sdn-5g-energy-qoe --enableSdn=1 --nGnbs=10 --nUes=100 --bgRate=300kbps --simTime=16.0 --traceFile=$TRACE_IN_CONTAINER" 2>&1 | tee "$OUT_DIR/sim_com_sdn.log"
 fi
 
 # 3. Extrair métricas dos logs para o CSV
