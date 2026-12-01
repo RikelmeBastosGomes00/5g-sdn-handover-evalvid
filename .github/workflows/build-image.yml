@@ -9,6 +9,9 @@ on:
       - "Dockerfile"
       - "bofuss/**"
       - "ofsoftswitch13/**"
+      - "ns-3.48/scratch/**"
+      - "run_*.sh"
+      - "entrypoint.sh"
 
 jobs:
   build-and-push:
