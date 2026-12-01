@@ -261,18 +261,33 @@ Avaliação de desvio de rota baseado em limiares de atraso e filas para múltip
 
 ## ☁️ Execução na Nuvem com GitHub Actions & GHCR
 
-O repositório já possui workflows configurados em `.github/workflows/` para compilar e executar as simulações diretamente nos servidores do GitHub (sem precisar rodar Docker localmente):
+O repositório possui workflows configurados em `.github/workflows/` para compilar e executar **todos os cenários em paralelo** diretamente nos servidores do GitHub (ideal para quem está em máquinas mais leves e não quer rodar Docker localmente):
 
-1. **Publicar a imagem Docker no GHCR (1ª vez ou quando mudar `Dockerfile`, `bofuss/` ou `ofsoftswitch13/`):**
-   * Workflow: `.github/workflows/build-image.yml` (**Build and Publish Docker Image**).
-   * Compile e publique a imagem uma única vez pela aba **Actions** → **Run workflow** (ou automaticamente ao alterar o `Dockerfile` na `main`).
-2. **Rodar simulações automaticamente ou sob demanda:**
-   * Workflow: `.github/workflows/simulation.yml` (**Run 5G SDN Simulation**).
-   * Puxa a imagem pronta do GHCR em segundos (com fallback para build local se ainda não tiver sido publicada), verifica os cenários disponíveis no container `ns3-sim` e executa o experimento.
+### Pré-requisitos no Repositório GitHub (o que precisa para rodar)
+
+1. **Habilitar GitHub Actions:** em `Settings → Actions → General`, manter selecionado **Allow all actions and reusable workflows**.
+2. **Permissões do `GITHUB_TOKEN` (para o GHCR):** em `Settings → Actions → General → Workflow permissions`, selecionar **Read and write permissions** (necessário para que `build-image.yml` publique e atualize a imagem Docker no GitHub Container Registry).
+3. **Acesso ao pacote no GHCR:** após a primeira execução do `build-image.yml`, a imagem `ghcr.io/<usuario>/<repositorio>:latest` fica disponível para o `simulation.yml` via `packages: read`.
+4. **Permissão ao editar workflows via `git push` (opcional, apenas para desenvolvedores):** se alguém for alterar arquivos dentro de `.github/workflows/`, o Personal Access Token (PAT) usado no `git push` precisa ter os escopos **`repo`** e **`workflow`** marcados.
+
+### Workflows Disponíveis
+
+1. **Publicar / Atualizar Imagem Base no GHCR (`.github/workflows/build-image.yml` — *Build and Publish Docker Image*):**
+   * Faz build e push da imagem runtime para `ghcr.io/<usuario>/<repositorio>:latest`.
+   * Roda manualmente via **Actions → Run workflow** ou automaticamente em todo `push` na `main` que altere `Dockerfile`, `bofuss/**`, `ofsoftswitch13/**`, `ns-3.48/scratch/**`, `run_*.sh` ou `entrypoint.sh`.
+
+2. **Executar Simulações em Paralelo (`.github/workflows/simulation.yml` — *Run 5G SDN Simulation*):**
+   * **Estágio 1 — `build-docker`:** tenta puxar a imagem do GHCR como cache (`docker pull`), compila os cenários atuais (`docker compose build ns3-sim`) e compartilha a imagem entre os runners.
+   * **Estágio 2 — Execução Paralela (simultânea):**
+     * `sim-sem-sdn`: gera o trace H.264 (`st_akiyo_h264.st`) e executa `sdn-5g-energy-baseline` (`16.0s`).
+     * `sim-com-sdn`: gera o trace H.264 (`st_akiyo_h264.st`) e executa `sdn-5g-energy-sdn` (`16.0s`).
+     * `sim-pipeline`: executa `./run_pipeline.sh` (pipeline EvalVid completo).
+     * `sim-pbr-h264`: executa `./run_pbr_h264_experiment.sh` (SDN PBR H.264).
+   * **Estágio 3 — `gerar-graficos-tema4`:** baixa os logs de `sim-sem-sdn` e `sim-com-sdn`, consolida `metricas_tema4.csv`, gera os gráficos PNG comparativos e publica o pacote final.
    * **Gatilhos:**
-     * **Automático:** a cada `push` na branch `main` com novos arquivos ou atualizações (ignorando `README.md` e `*.pdf`).
-     * **Manual (`Run workflow`):** permite escolher `tema4`, `tema4-rapido`, `baseline`, `sdn`, `pipeline`, `pbr-h264` ou `custom` (informando qualquer cenário em `ns-3.48/scratch/`).
-   * **Resultados:** ao final da execução, todos os logs, CSVs e gráficos da pasta `results/` ficam disponíveis para download em **Artifacts**.
+     * **Automático:** a cada `push` na branch `main` (ignorando alterações apenas em `README.md` e `*.pdf`).
+     * **Manual (`Actions → Run 5G SDN Simulation → Run workflow`):** permite escolher se deseja rodar também `sim-pipeline` e `sim-pbr-h264` em paralelo (`executar_pipeline_extra: true/false`, padrão `true`).
+   * **Onde baixar os resultados:** ao concluir o workflow, abra a execução na aba **Actions** e role até **Artifacts** para baixar **`resultados-completos-estadio-run-<N>`** (CSVs, logs e gráficos PNG), além dos artifacts individuais (`results-sem-sdn`, `results-com-sdn`, `results-pipeline`, `results-pbr-h264`).
 
 ---
 
@@ -282,7 +297,7 @@ O repositório já possui workflows configurados em `.github/workflows/` para co
 ns3-5g-sdn-video/
 ├── .github/workflows/
 │   ├── build-image.yml                 # Build e publicação da imagem Docker no GHCR
-│   └── simulation.yml                  # Execução automática/manual das simulações
+│   └── simulation.yml                  # Pipeline paralelo (build -> 4 cenários -> gráficos)
 ├── Dockerfile                          # Receita multi-stage (deps -> bofuss -> ns3-build -> runtime)
 ├── docker-compose.yml                  # Definição dos containers ns3-sim e ns3-dev
 ├── Makefile                            # Atalhos rápidos (make energy, make baseline, make sdn, make plots)
@@ -294,8 +309,8 @@ ns3-5g-sdn-video/
 └── ns-3.48/
     └── scratch/
         ├── sdn-5g-energy-qoe.cc        # Cenário unificado parametrizável (--enableSdn=0 ou 1)
-        ├── sdn-5g-energy-baseline.cc   # Cenário dedicado 1: Sem SDN (100 UEs + Sleep Mode)
-        ├── sdn-5g-energy-sdn.cc        # Cenário dedicado 2: Com SDN (100 UEs + OpenFlow QoS)
+        ├── sdn-5g-energy-baseline.cc   # Cenário dedicado 1: Sem SDN (Estádio 10 gNBs ativas, 100 UEs, 0 Sleep)
+        ├── sdn-5g-energy-sdn.cc        # Cenário dedicado 2: Com SDN (Estádio 10 gNBs, 100 UEs, OpenFlow 1.3 + MOS > 3.0)
         ├── sdn-5g-handover-evalvid.cc  # Pipeline EvalVid
         └── sdn-5g-handover-pbr-h264.cc # Experimento PBR H.264
 ```
