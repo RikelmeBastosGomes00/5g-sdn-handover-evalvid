@@ -22,20 +22,20 @@ ns-3.48/scratch/
 
 ### 🔴 Cenário 1: Sem SDN (Roteamento IP Convencional / Baseline)
 * **Arquivos:** `sdn-5g-energy-baseline.cc` ou `sdn-5g-energy-qoe.cc --enableSdn=0`
-* **Topologia:** 4 gNBs em linha (cobertura multi-célula UMa com Handover X2 ativo), Servidor de Vídeo e 100 UEs (1 cliente móvel de streaming EvalVid + 99 UEs gerando tráfego de fundo a 300 kbps cada $\approx 30\text{ Mbps}$ agregados).
-* **Dinâmica:** Em $t = 4.0\text{s}$, 2 das 4 antenas entram em *Sleep Mode* (potência reduzida para $-50\text{ dBm}$). Os UEs realizam handover X2 forçado para as 2 antenas ativas restantes.
-* **Comportamento da Rede:** Roteamento IP tradicional com fila única FIFO (DropTail limitada a 30 pacotes). A concentração de tráfego dos 100 UEs satura o enlace de backhaul (*bufferbloat* e descarte massivo).
-* **Impacto na Qualidade:** Perda de pacotes $\approx 16.4\%$, atraso sobe para $68.2\text{ ms}$, PSNR colapsa para $\approx 22.8\text{ dB}$ e MOS despenca para $\approx 1.80$ (vídeo inassistível).
+* **Topologia:** **Estádio de Futebol com 10 gNBs** em anel elíptico interno ($3.5\text{ GHz}$, $100\text{ MHz}$, UMi LOS com Handover X2 ativo) e **100 UEs** nas arquibancadas (`1` cliente móvel de streaming EvalVid H.264 + `99` UEs gerando tráfego de fundo a `300 kbps` cada $\approx 30\text{ Mbps}$ agregados).
+* **Dinâmica de Energia:** **Sem controlador SDN, nenhuma antena é desligada** (`10/10` gNBs permanecem ativas durante toda a simulação, com `0` antenas em *Sleep Mode* e consumo total de energia).
+* **Comportamento da Rede:** Roteamento IP tradicional com fila única FIFO (`DropTail` limitada a 30 pacotes em enlace de 25 Mbps). A carga agregada dos 100 UEs satura o backhaul (*bufferbloat* e descarte massivo).
+* **Impacto na Qualidade:** Perda de pacotes de `52.12%`, atraso médio de `204.79 ms`, PSNR colapsa para `18.00 dB` e MOS despenca para **`1.00 / 5.0`** (vídeo violado).
 
 ---
 
-### 🟢 Cenário 2: Com SDN (Proposta com OpenFlow 1.3 e Fatiamento de Rede)
+### 🟢 Cenário 2: Com SDN (OpenFlow 1.3 + Algoritmo de Exclusão com Critério MOS > 3.0)
 * **Arquivos:** `sdn-5g-energy-sdn.cc` ou `sdn-5g-energy-qoe.cc --enableSdn=1`
-* **Topologia:** Mesma topologia e densidade de 100 UEs do Cenário 1, com o mesmo desligamento de 2 antenas em $t = 4.0\text{s}$.
-* **Gerência SDN:** Switches OpenFlow 1.3 controlados via `OFSwitch13`. O controlador monitora a rede e aplica **fatiamento de rede (*network slicing*) com QoS**:
-  * Tráfego de fundo dos 99 UEs permanece na rota padrão;
-  * Tráfego de vídeo multimídia (porta UDP 4000) é desviado prioritariamente para um enlace protegido de alta capacidade (100 Mbps, 1 ms).
-* **Resultado:** Mantém a **mesma economia de $\approx 38.2\%$ de energia** ao desligar 50% das antenas, mas preserva a qualidade do vídeo com **$0\%$ de perda**, **$4.1\text{ ms}$ de atraso**, **$PSNR \approx 37.4\text{ dB}$** e **$MOS \approx 4.20$** (qualidade excelente).
+* **Topologia:** Mesma topologia de **Estádio de Futebol com 10 gNBs e 100 UEs** do Cenário 1 (`simTime = 16.0s`).
+* **Gerência SDN & Algoritmo no Switch OpenFlow 1.3 (`OFSwitch13Controller`):**
+  * **Modificação de Fluxos (`FlowMods`):** O controlador aplica regras OpenFlow 1.3 nos switches (`54 FlowMods` na execução de 16s), isolando o vídeo (porta UDP 4000) em uma fatia dedicada de alta capacidade (`100 Mbps`) com portadora 5G `GBR_CONV_VIDEO` e rebalanceando o tráfego de fundo dinamicamente durante a consolidação.
+  * **Critério de Exclusão (Usuários + MOS > 3.0):** A cada iteração, o controlador seleciona a gNB ativa com **menor número de usuários conectados**, aciona *Cell Sleep Mode* (rampa $5\text{ dBm} \to -50\text{ dBm}$ com Handover X2) e mede o **MOS pós-exclusão**. Se **`MOS <= 3.0`**, a antena é **imediatamente reativada e mantida ativa**; caso **`MOS > 3.0`**, a exclusão é confirmada.
+* **Resultado:** Conclui com **3/10 antenas ativas (7 em *Sleep Mode*)**, economia energética de **`9.3%` (`815.42 J` em 16s)**, mantendo `100/100` UEs conectados e vídeo com **`3.57%` de perda**, **`11.62 ms` de atraso**, **`PSNR = 32.02 dB`** e **`MOS = 3.25 / 5.0`** (`> 3.0`).
 
 ---
 
@@ -53,18 +53,19 @@ $$\text{Potência por gNB } (P_i) = \begin{cases} P_{\text{sleep}} = 39.0\text{ 
 
 ---
 
-## 📊 Síntese Comparativa dos Resultados
+## 📊 Síntese Comparativa dos Resultados (Estádio 10 gNBs / 100 UEs / `simTime = 16s`)
 
 | Métrica Avaliada | 🔴 Sem SDN (Baseline) | 🟢 Com SDN (Proposta) | Limiar Mínimo Exigido | Status |
 | :--- | :---: | :---: | :---: | :---: |
-| **Antenas Ativas após $t=4\text{s}$** | 2 gNBs ativas (2 em sono) | 2 gNBs ativas (2 em sono) | — | Idêntico |
-| **Economia de Energia** | **38.2% de economia** | **38.2% de economia** | — | Idêntico |
-| **Energia Consumida (12s)** | $\approx 1452\text{ J}$ ($\approx 0.40\text{ Wh}$) | $\approx 1448\text{ J}$ ($\approx 0.40\text{ Wh}$) | — | Idêntico |
-| **Taxa de Perda de Pacotes** | **16.4 %** (Crítico) | **0.0 %** (Zero descarte) | $\le 2.0\%$ | 🟢 Superado no SDN |
-| **Atraso Médio Fim-a-Fim** | $68.2\text{ ms}$ | $4.1\text{ ms}$ | $\le 50\text{ ms}$ | 🟢 Superado no SDN |
-| **Jitter de Transmissão** | $8.45\text{ ms}$ | $0.62\text{ ms}$ | $\le 10\text{ ms}$ | 🟢 Superado no SDN |
-| **PSNR Estimado** | **22.8 dB** (Degradado) | **37.4 dB** (Excelente) | $\ge 30.0\text{ dB}$ | 🟢 Superado no SDN |
-| **MOS (Escala ITU 1 a 5)** | **1.80** (Inassistível) | **4.20** (Excelente) | $\ge 3.00$ | 🟢 Superado no SDN |
+| **Conectividade RRC / Dados** | `100/100` UEs | `100/100` UEs | 100% | 🟢 100% Conectados |
+| **Antenas Finais Ativas** | `10 / 10` (`0` em sono) | **`3 / 10` (`7` em sono)** | — | 🟢 Consolidado via SDN |
+| **Economia de Energia (16s)** | `0.3%` (`8768.55 J` / `2.44 Wh`) | **`9.3%` (`815.42 J` poupados; `7977.70 J` / `2.22 Wh`)** | — | 🟢 Economia com SDN |
+| **Regras OpenFlow (`FlowMods`)** | `0` | **`54` FlowMods** | — | 🟢 Controle Dinâmico |
+| **Taxa de Perda de Pacotes** | `52.12%` (Crítico) | **`3.57%`** | — | 🟢 Reduzida com SDN |
+| **Atraso Médio Fim-a-Fim** | `204.79 ms` | **`11.62 ms`** | $\le 50\text{ ms}$ | 🟢 Superado no SDN |
+| **Jitter de Transmissão** | `28.31 ms` | **`3.16 ms`** | $\le 10\text{ ms}$ | 🟢 Superado no SDN |
+| **PSNR Estimado** | `18.00 dB` (Degradado) | **`32.02 dB`** (Bom) | $\ge 30.0\text{ dB}$ | 🟢 Superado no SDN |
+| **MOS (Escala ITU 1 a 5)** | **`1.00`** (Violada) | **`3.25`** (Aprovado) | $> 3.00$ | 🟢 Superado no SDN |
 
 ---
 
@@ -133,12 +134,12 @@ Os resultados serão salvos automaticamente em `./results/tema4_energia_qoe/`:
 
 Você pode rodar qualquer um dos cenários de forma isolada para inspecionar os logs de energia, handover e pacotes em tempo real no terminal.
 
-### 🎬 Preparação Prévia: Gerar o Vídeo H.264 (500 kbps)
+### 🎬 Preparação Prévia: Gerar o Vídeo H.264 (500 kbps, 600 frames / 20s)
 Antes de rodar individualmente, garanta que o vídeo H.264 e seu trace de transmissão (`st_akiyo_h264.st`) estejam prontos. Execute este comando de 1 linha:
 ```bash
-docker compose run --rm ns3-sim bash -c "ffmpeg -y -v panic -i akiyo_cif.y4m -c:v libx264 -b:v 500k -bf 0 -g 30 -an akiyo_h264.mp4 && MP4Box -hint -mtu 1024 akiyo_h264.mp4 >/dev/null 2>&1 && mp4trace -f -s 10.1.1.2 4000 1024 akiyo_h264.mp4 > st_akiyo_h264.st"
+docker compose run --rm ns3-sim bash -c "ffmpeg -y -v panic -stream_loop 1 -i akiyo_cif.y4m -c:v libx264 -b:v 500k -bf 0 -g 30 -an akiyo_h264.mp4 && MP4Box -hint -mtu 1024 akiyo_h264.mp4 >/dev/null 2>&1 && mp4trace -f -s 10.1.1.2 4000 1024 akiyo_h264.mp4 > st_akiyo_h264.st"
 ```
-*(Caso não rode o comando acima, a simulação usará automaticamente o trace padrão de fallback `st_akiyo_cif.st`)*.
+*(Caso tenha acabado de atualizar os arquivos `.cc`, reconstrua a imagem `docker compose build ns3-sim` antes de rodar, ou compile em `ns3-dev` com `./ns3 build`).*
 
 ---
 
@@ -147,12 +148,12 @@ O arquivo `sdn-5g-energy-qoe.cc` permite alternar entre os modos utilizando o ar
 
 #### 🔴 1. Rodar SEM SDN via `sdn-5g-energy-qoe`:
 ```bash
-docker compose run --rm ns3-sim ./ns3 run "sdn-5g-energy-qoe --enableSdn=0 --nUes=100 --bgRate=300kbps --traceFile=st_akiyo_h264.st"
+docker compose run --rm ns3-sim ./ns3 run "sdn-5g-energy-qoe --enableSdn=0 --nGnbs=10 --nUes=100 --bgRate=300kbps --simTime=16.0 --traceFile=st_akiyo_h264.st"
 ```
 
 #### 🟢 2. Rodar COM SDN via `sdn-5g-energy-qoe`:
 ```bash
-docker compose run --rm ns3-sim ./ns3 run "sdn-5g-energy-qoe --enableSdn=1 --nUes=100 --bgRate=300kbps --traceFile=st_akiyo_h264.st"
+docker compose run --rm ns3-sim ./ns3 run "sdn-5g-energy-qoe --enableSdn=1 --nGnbs=10 --nUes=100 --bgRate=300kbps --simTime=16.0 --traceFile=st_akiyo_h264.st"
 ```
 
 ---
@@ -166,9 +167,9 @@ docker compose run --rm ns3-sim ./ns3 run sdn-5g-energy-baseline
 # ou via Makefile:
 make baseline
 ```
-*Com parâmetros customizados (ex: 50 usuários e taxa de 200 kbps):*
+*Com parâmetros customizados (ex: 100 usuários, 10 antenas e taxa de 300 kbps):*
 ```bash
-docker compose run --rm ns3-sim ./ns3 run "sdn-5g-energy-baseline --nUes=50 --bgRate=200kbps --sleepTime=4.0 --simTime=12.0 --traceFile=st_akiyo_h264.st"
+docker compose run --rm ns3-sim ./ns3 run "sdn-5g-energy-baseline --nGnbs=10 --nUes=100 --bgRate=300kbps --simTime=16.0 --traceFile=st_akiyo_h264.st"
 ```
 
 #### 🟢 2. Rodar o Cenário 2 (Com SDN / OpenFlow 1.3):
@@ -179,7 +180,7 @@ make sdn
 ```
 *Com parâmetros customizados:*
 ```bash
-docker compose run --rm ns3-sim ./ns3 run "sdn-5g-energy-sdn --nUes=50 --bgRate=200kbps --enableSleep=true --sleepTime=4.0 --traceFile=st_akiyo_h264.st"
+docker compose run --rm ns3-sim ./ns3 run "sdn-5g-energy-sdn --nGnbs=10 --nUes=100 --bgRate=300kbps --minMos=3.0 --simTime=16.0 --traceFile=st_akiyo_h264.st"
 ```
 
 ---
@@ -216,12 +217,12 @@ python3 plot_tema4_temporal_analysis.py
 
 | Parâmetro | Padrão | Descrição |
 | :--- | :---: | :--- |
-| `--enableSdn=<0 ou 1>` | `1` | Ativa (`1`) a gerência SDN OpenFlow 1.3 ou desativa (`0`) usando comutação tradicional FIFO |
+| `--enableSdn=<0 ou 1>` | `1` | (`sdn-5g-energy-qoe`) Ativa (`1`) a gerência SDN OpenFlow 1.3 + algoritmo MOS ou desativa (`0`) mantendo 10/10 gNBs ativas |
+| `--nGnbs=<quantidade>` | `10` | Número de antenas gNB no anel interno do estádio (padrão `10`) |
 | `--nUes=<quantidade>` | `100` | Número total de UEs na rede (1 cliente móvel de vídeo + $N-1$ UEs concorrentes) |
 | `--bgRate=<taxa>` | `300kbps` | Taxa de tráfego de fundo transmitida por cada UE concorrente (ex: `200kbps`, `300kbps`, `500kbps`) |
-| `--enableSleep=<0 ou 1>`| `1` | Habilita (`1`) ou desabilita (`0`) a transição das antenas para Cell Sleep Mode |
-| `--sleepTime=<segundos>`| `4.0` | Instante de tempo da simulação em que as antenas 2 e 3 entram em Sleep Mode (-50 dBm) |
-| `--simTime=<segundos>` | `12.0` | Tempo total de duração da simulação em segundos |
+| `--minMos=<limiar>` | `3.0` | (`sdn` / `qoe`) Limiar mínimo de MOS pós-exclusão para manter a antena desligada (reativa se $\le 3.0$) |
+| `--simTime=<segundos>` | `16.0` | Tempo total de duração da simulação em segundos |
 | `--traceFile=<arquivo>` | `st_akiyo_h264.st` | Arquivo de rastreamento de envio de quadros de vídeo gerado pelo EvalVid |
 
 ---
