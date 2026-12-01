@@ -1,284 +1,297 @@
 name: Run 5G SDN Simulation
 
 on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - "README.md"
+      - "*.pdf"
   workflow_dispatch:
     inputs:
-      experimento:
-        description: "Experimento para executar (tema4 = Sem SDN + Com SDN em paralelo)"
+      executar_pipeline_extra:
+        description: "Executar também os cenários extras (pipeline e pbr-h264) em paralelo?"
         required: true
-        default: "tema4"
-        type: choice
-        options:
-          - tema4
-          - tudo
-          - pipeline
-          - pbr-h264
+        default: true
+        type: boolean
 
 jobs:
+  # 1. Prepara a imagem Docker (reaproveita cache do GHCR quando disponível)
   build-docker:
-    name: Build Docker Image & Video Trace
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: read
     steps:
       - name: Checkout do repositório
         uses: actions/checkout@v4
 
-      - name: Configurar Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Construir imagem Docker (com cache GHA)
-        uses: docker/build-push-action@v6
+      - name: Login no GitHub Container Registry (GHCR)
+        uses: docker/login-action@v3
         with:
-          context: .
-          file: ./Dockerfile
-          target: runtime
-          load: true
-          tags: ns3-5g-sdn-video:latest
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Gerar trace H.264 (600 frames / 20.02s)
+      - name: Build da imagem Docker (com cache do GHCR se existir)
         run: |
-          mkdir -p results/tema4_energia_qoe
-          chmod -R 777 results
-          docker compose run --rm ns3-sim bash -c "
-            ffmpeg -y -v panic -stream_loop 1 -i akiyo_cif.y4m -c:v libx264 -b:v 500k -bf 0 -g 30 -an /tmp/akiyo_h264.mp4 &&
-            MP4Box -hint -mtu 1024 /tmp/akiyo_h264.mp4 >/dev/null 2>&1 &&
-            mp4trace -f -s 10.1.1.2 4000 1024 /tmp/akiyo_h264.mp4 > /sim/ns-3.48/results/tema4_energia_qoe/st_akiyo_h264.st
-          "
+          IMAGE="ghcr.io/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]'):latest"
+          docker pull "$IMAGE" || true
+          docker compose build ns3-sim
+          docker save ns3-5g-sdn-video:latest -o /tmp/ns3-image.tar
 
-      - name: Publicar trace H.264 como Artifact
+      - name: Compartilhar imagem Docker entre jobs paralelos
         uses: actions/upload-artifact@v4
         with:
-          name: trace-h264
-          path: results/tema4_energia_qoe/st_akiyo_h264.st
+          name: ns3-docker-image
+          path: /tmp/ns3-image.tar
           retention-days: 1
 
+  # 2a. Cenário Sem SDN (Baseline - Estádio 10 gNBs, 100 UEs, todas antenas ativas)
   sim-sem-sdn:
-    name: Cenário 1 - Sem SDN (10 gNBs / 100 UEs)
     needs: build-docker
-    if: github.event.inputs.experimento == 'tema4' || github.event.inputs.experimento == 'tudo'
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 90
     steps:
       - name: Checkout do repositório
         uses: actions/checkout@v4
 
-      - name: Configurar Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Carregar imagem Docker do cache GHA
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: ./Dockerfile
-          target: runtime
-          load: true
-          tags: ns3-5g-sdn-video:latest
-          cache-from: type=gha
-
-      - name: Baixar trace H.264
+      - name: Carregar imagem Docker
         uses: actions/download-artifact@v4
         with:
-          name: trace-h264
-          path: results/tema4_energia_qoe
+          name: ns3-docker-image
+          path: /tmp
 
-      - name: Executar Cenário 1 (Sem SDN - Baseline)
+      - name: Importar imagem e preparar diretórios
+        run: |
+          docker load -i /tmp/ns3-image.tar
+          mkdir -p results/tema4_energia_qoe
+          chmod -R 777 results
+          chmod +x run_energy_qoe_experiment.sh entrypoint.sh
+
+      - name: Gerar trace H.264 akiyo_cif (EvalVid)
+        run: |
+          docker compose run --rm ns3-sim bash -c '
+            mkdir -p /sim/ns-3.48/results/tema4_energia_qoe
+            if [ ! -f /sim/ns-3.48/results/tema4_energia_qoe/st_akiyo_h264.st ]; then
+              ffmpeg -y -stream_loop 1 -i /sim/videos/akiyo_cif.y4m \
+                -c:v libx264 -profile:v baseline -g 30 -bf 0 -b:v 500k -f h264 \
+                /sim/ns-3.48/results/tema4_energia_qoe/akiyo_h264.264 2>/dev/null
+              MP4Box -add /sim/ns-3.48/results/tema4_energia_qoe/akiyo_h264.264 \
+                -fps 30 -new /sim/ns-3.48/results/tema4_energia_qoe/akiyo_h264.mp4 2>/dev/null
+              MP4Box -hint /sim/ns-3.48/results/tema4_energia_qoe/akiyo_h264.mp4 2>/dev/null
+              mp4trace -f -s 127.0.0.1 12346 /sim/ns-3.48/results/tema4_energia_qoe/akiyo_h264.mp4 \
+                > /sim/ns-3.48/results/tema4_energia_qoe/st_akiyo_h264.st 2>/dev/null || true
+            fi
+            wc -l /sim/ns-3.48/results/tema4_energia_qoe/st_akiyo_h264.st
+          '
+
+      - name: Executar Cenário Sem SDN (sdn-5g-energy-baseline)
         run: |
           set -o pipefail
-          chmod -R 777 results
-          TRACE="/sim/ns-3.48/results/tema4_energia_qoe/st_akiyo_h264.st"
-          if ! docker compose run --rm ns3-sim ./ns3 run "sdn-5g-energy-baseline --nGnbs=10 --nUes=100 --bgRate=300kbps --simTime=16.0 --traceFile=$TRACE" 2>&1 | tee results/tema4_energia_qoe/sim_sem_sdn.log; then
-            docker compose run --rm ns3-sim ./ns3 run "sdn-5g-energy-qoe --enableSdn=0 --nGnbs=10 --nUes=100 --bgRate=300kbps --simTime=16.0 --traceFile=$TRACE" 2>&1 | tee results/tema4_energia_qoe/sim_sem_sdn.log
-          fi
+          docker compose run --rm ns3-sim ./ns3 run "sdn-5g-energy-baseline --simTime=16.0 --traceFile=results/tema4_energia_qoe/st_akiyo_h264.st" \
+            | tee results/tema4_energia_qoe/sem_sdn.log
 
-      - name: Publicar log Sem SDN
+      - name: Publicar resultados Sem SDN
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: log-sem-sdn
-          path: results/tema4_energia_qoe/sim_sem_sdn.log
-          retention-days: 7
+          name: results-sem-sdn
+          path: results/tema4_energia_qoe/
+          retention-days: 30
 
+  # 2b. Cenário Com SDN OpenFlow 1.3 (Estádio 10 gNBs, 100 UEs, exclusão + MOS > 3.0)
   sim-com-sdn:
-    name: Cenário 2 - Com SDN OpenFlow 1.3 (10 gNBs / 100 UEs)
     needs: build-docker
-    if: github.event.inputs.experimento == 'tema4' || github.event.inputs.experimento == 'tudo'
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 90
     steps:
       - name: Checkout do repositório
         uses: actions/checkout@v4
 
-      - name: Configurar Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Carregar imagem Docker do cache GHA
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: ./Dockerfile
-          target: runtime
-          load: true
-          tags: ns3-5g-sdn-video:latest
-          cache-from: type=gha
-
-      - name: Baixar trace H.264
+      - name: Carregar imagem Docker
         uses: actions/download-artifact@v4
         with:
-          name: trace-h264
-          path: results/tema4_energia_qoe
+          name: ns3-docker-image
+          path: /tmp
 
-      - name: Executar Cenário 2 (Com SDN - Proposta)
+      - name: Importar imagem e preparar diretórios
+        run: |
+          docker load -i /tmp/ns3-image.tar
+          mkdir -p results/tema4_energia_qoe
+          chmod -R 777 results
+          chmod +x run_energy_qoe_experiment.sh entrypoint.sh
+
+      - name: Gerar trace H.264 akiyo_cif (EvalVid)
+        run: |
+          docker compose run --rm ns3-sim bash -c '
+            mkdir -p /sim/ns-3.48/results/tema4_energia_qoe
+            if [ ! -f /sim/ns-3.48/results/tema4_energia_qoe/st_akiyo_h264.st ]; then
+              ffmpeg -y -stream_loop 1 -i /sim/videos/akiyo_cif.y4m \
+                -c:v libx264 -profile:v baseline -g 30 -bf 0 -b:v 500k -f h264 \
+                /sim/ns-3.48/results/tema4_energia_qoe/akiyo_h264.264 2>/dev/null
+              MP4Box -add /sim/ns-3.48/results/tema4_energia_qoe/akiyo_h264.264 \
+                -fps 30 -new /sim/ns-3.48/results/tema4_energia_qoe/akiyo_h264.mp4 2>/dev/null
+              MP4Box -hint /sim/ns-3.48/results/tema4_energia_qoe/akiyo_h264.mp4 2>/dev/null
+              mp4trace -f -s 127.0.0.1 12346 /sim/ns-3.48/results/tema4_energia_qoe/akiyo_h264.mp4 \
+                > /sim/ns-3.48/results/tema4_energia_qoe/st_akiyo_h264.st 2>/dev/null || true
+            fi
+            wc -l /sim/ns-3.48/results/tema4_energia_qoe/st_akiyo_h264.st
+          '
+
+      - name: Executar Cenário Com SDN (sdn-5g-energy-sdn)
         run: |
           set -o pipefail
-          chmod -R 777 results
-          TRACE="/sim/ns-3.48/results/tema4_energia_qoe/st_akiyo_h264.st"
-          if ! docker compose run --rm ns3-sim ./ns3 run "sdn-5g-energy-sdn --nGnbs=10 --nUes=100 --bgRate=300kbps --simTime=16.0 --traceFile=$TRACE" 2>&1 | tee results/tema4_energia_qoe/sim_com_sdn.log; then
-            docker compose run --rm ns3-sim ./ns3 run "sdn-5g-energy-qoe --enableSdn=1 --nGnbs=10 --nUes=100 --bgRate=300kbps --simTime=16.0 --traceFile=$TRACE" 2>&1 | tee results/tema4_energia_qoe/sim_com_sdn.log
-          fi
+          docker compose run --rm ns3-sim ./ns3 run "sdn-5g-energy-sdn --simTime=16.0 --traceFile=results/tema4_energia_qoe/st_akiyo_h264.st" \
+            | tee results/tema4_energia_qoe/com_sdn.log
 
-      - name: Publicar log Com SDN
+      - name: Publicar resultados Com SDN
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: log-com-sdn
-          path: results/tema4_energia_qoe/sim_com_sdn.log
-          retention-days: 7
+          name: results-com-sdn
+          path: results/tema4_energia_qoe/
+          retention-days: 30
 
+  # 2c. Pipeline EvalVid completo (em paralelo)
   sim-pipeline:
-    name: Experimento Pipeline EvalVid
     needs: build-docker
-    if: github.event.inputs.experimento == 'pipeline' || github.event.inputs.experimento == 'tudo'
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.executar_pipeline_extra }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - name: Checkout do repositório
         uses: actions/checkout@v4
 
-      - name: Configurar Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Carregar imagem Docker do cache GHA
-        uses: docker/build-push-action@v6
+      - name: Carregar imagem Docker
+        uses: actions/download-artifact@v4
         with:
-          context: .
-          file: ./Dockerfile
-          target: runtime
-          load: true
-          tags: ns3-5g-sdn-video:latest
-          cache-from: type=gha
+          name: ns3-docker-image
+          path: /tmp
 
-      - name: Executar Pipeline EvalVid
+      - name: Importar imagem e executar pipeline
         run: |
-          mkdir -p results && chmod -R 777 results
-          docker compose run --rm ns3-sim ./run_pipeline.sh
+          docker load -i /tmp/ns3-image.tar
+          mkdir -p results
+          chmod -R 777 results
+          chmod +x run_pipeline.sh entrypoint.sh
+          docker compose run --rm ns3-sim ./run_pipeline.sh | tee results/pipeline.log
 
       - name: Publicar resultados Pipeline
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: results-pipeline-run-${{ github.run_number }}
+          name: results-pipeline
           path: results/
           retention-days: 30
 
+  # 2d. Experimento PBR + H.264 EvalVid (em paralelo)
   sim-pbr-h264:
-    name: Experimento PBR H.264
     needs: build-docker
-    if: github.event.inputs.experimento == 'pbr-h264' || github.event.inputs.experimento == 'tudo'
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.executar_pipeline_extra }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - name: Checkout do repositório
         uses: actions/checkout@v4
 
-      - name: Configurar Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Carregar imagem Docker do cache GHA
-        uses: docker/build-push-action@v6
+      - name: Carregar imagem Docker
+        uses: actions/download-artifact@v4
         with:
-          context: .
-          file: ./Dockerfile
-          target: runtime
-          load: true
-          tags: ns3-5g-sdn-video:latest
-          cache-from: type=gha
+          name: ns3-docker-image
+          path: /tmp
 
-      - name: Executar PBR H.264
+      - name: Importar imagem e executar PBR H.264
         run: |
-          mkdir -p results && chmod -R 777 results
-          docker compose run --rm ns3-sim ./run_pbr_h264_experiment.sh
+          docker load -i /tmp/ns3-image.tar
+          mkdir -p results
+          chmod -R 777 results
+          chmod +x run_pbr_h264_experiment.sh entrypoint.sh
+          docker compose run --rm ns3-sim ./run_pbr_h264_experiment.sh | tee results/pbr_h264.log
 
       - name: Publicar resultados PBR H.264
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: results-pbr-h264-run-${{ github.run_number }}
+          name: results-pbr-h264
           path: results/
           retention-days: 30
 
+  # 3. Agregação final e geração automática de gráficos comparativos (Sem SDN vs Com SDN)
   gerar-graficos-tema4:
-    name: Extrair Métricas & Gerar Gráficos (Tema 4)
     needs: [sim-sem-sdn, sim-com-sdn]
-    if: always() && (needs.sim-sem-sdn.result == 'success' || needs.sim-com-sdn.result == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - name: Checkout do repositório
         uses: actions/checkout@v4
 
-      - name: Configurar Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Carregar imagem Docker do cache GHA
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: ./Dockerfile
-          target: runtime
-          load: true
-          tags: ns3-5g-sdn-video:latest
-          cache-from: type=gha
-
-      - name: Baixar logs das simulações paralelas
+      - name: Baixar resultados Sem SDN
         uses: actions/download-artifact@v4
         with:
-          pattern: log-*-sdn
+          name: results-sem-sdn
           path: results/tema4_energia_qoe
-          merge-multiple: true
 
-      - name: Extrair CSV e gerar gráficos no container
+      - name: Baixar resultados Com SDN
+        uses: actions/download-artifact@v4
+        with:
+          name: results-com-sdn
+          path: results/tema4_energia_qoe
+
+      - name: Baixar imagem Docker
+        uses: actions/download-artifact@v4
+        with:
+          name: ns3-docker-image
+          path: /tmp
+
+      - name: Consolidar CSV e gerar gráficos PNG
         run: |
-          OUT_DIR="results/tema4_energia_qoe"
+          docker load -i /tmp/ns3-image.tar
           chmod -R 777 results
+          docker compose run --rm ns3-sim python3 -c '
+          import re, csv, os
 
-          extrair_dados() {
-            local LOG_FILE="$1"
-            local NOME_CENARIO="$2"
-            local ENERGIA=$(grep "Energia Total Consumida:" "$LOG_FILE" | awk '{print $4}' | tail -n 1)
-            local ECONOMIA=$(grep "Economia Energetica:" "$LOG_FILE" | awk '{print $3}' | tail -n 1)
-            local VAZAO=$(grep "Vazao Recebida:" "$LOG_FILE" | awk '{print $3}' | tail -n 1)
-            local ATRASO=$(grep "Atraso Medio:" "$LOG_FILE" | awk '{print $3}' | tail -n 1)
-            local JITTER=$(grep "Atraso Medio:" "$LOG_FILE" | awk '{print $7}' | tail -n 1)
-            local PERDA=$(grep "Taxa de Perda de Pacotes:" "$LOG_FILE" | awk '{print $6}' | tail -n 1)
-            local PSNR=$(grep "PSNR Estimado:" "$LOG_FILE" | awk '{print $3}' | tail -n 1)
-            local MOS=$(grep "MOS Estimado:" "$LOG_FILE" | awk '{print $3}' | tail -n 1)
-            echo "$NOME_CENARIO,${ENERGIA:-0},${ECONOMIA:-0},${VAZAO:-0},${ATRASO:-0},${JITTER:-0},${PERDA:-0},${PSNR:-0},${MOS:-0}"
-          }
+          out_dir = "/sim/ns-3.48/results/tema4_energia_qoe"
+          csv_path = os.path.join(out_dir, "metricas_tema4.csv")
 
-          CSV_FILE="$OUT_DIR/metricas_tema4.csv"
-          echo "cenario,energia_joules,economia_pct,vazao_mbps,atraso_ms,jitter_ms,perda_pct,psnr_db,mos" > "$CSV_FILE"
-          [ -f "$OUT_DIR/sim_sem_sdn.log" ] && extrair_dados "$OUT_DIR/sim_sem_sdn.log" "Sem SDN (Baseline)" >> "$CSV_FILE"
-          [ -f "$OUT_DIR/sim_com_sdn.log" ] && extrair_dados "$OUT_DIR/sim_com_sdn.log" "Com SDN (Proposta)" >> "$CSV_FILE"
+          def parse_log(path, label):
+              txt = open(path, encoding="utf-8", errors="ignore").read()
+              def g(pat, default="0"):
+                  m = re.search(pat, txt)
+                  return m.group(1) if m else default
+              return {
+                  "Cenario": label,
+                  "Energia_Total_J": g(r"Energia Total:\s*([0-9.]+)\s*J"),
+                  "Energia_Wh": g(r"\(([0-9.]+)\s*Wh\)"),
+                  "Economia_J": g(r"Economia vs Baseline:\s*([0-9.]+)\s*J", "0.00"),
+                  "gNBs_Ativas": g(r"gNBs Ativas:\s*(\d+)"),
+                  "gNBs_Sleep": g(r"gNBs em Sleep:\s*(\d+)"),
+                  "Handovers": g(r"Total de Handovers:\s*(\d+)"),
+                  "Vazao_Mbps": g(r"Vazao Media:\s*([0-9.]+)\s*Mbps"),
+                  "Atraso_ms": g(r"Atraso Medio:\s*([0-9.]+)\s*ms"),
+                  "Jitter_ms": g(r"Jitter Medio:\s*([0-9.]+)\s*ms"),
+                  "Perda_Pct": g(r"Perda de Pacotes:\s*([0-9.]+)%"),
+                  "PSNR_dB": g(r"PSNR Medio:\s*([0-9.]+)\s*dB"),
+                  "MOS": g(r"MOS:\s*([0-9.]+)\s*/\s*5\.0"),
+              }
 
-          docker compose run --rm -v "$(pwd):/sim/host" ns3-sim python3 /sim/host/plot_tema4_results.py "/sim/host/$CSV_FILE" "/sim/host/$OUT_DIR"
-          docker compose run --rm -v "$(pwd):/sim/host" ns3-sim python3 /sim/host/plot_tema4_temporal_analysis.py "/sim/host/$OUT_DIR"
+          rows = [
+              parse_log(os.path.join(out_dir, "sem_sdn.log"), "Sem_SDN"),
+              parse_log(os.path.join(out_dir, "com_sdn.log"), "Com_SDN"),
+          ]
+          with open(csv_path, "w", newline="") as f:
+              w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
+              w.writeheader()
+              w.writerows(rows)
+          print("CSV gerado com sucesso:", csv_path)
+          '
+          docker compose run --rm ns3-sim python3 /sim/ns-3.48/scripts/plot_energy_qoe_charts.py || true
 
-      - name: Publicar resultados completos (Logs + CSV + Gráficos)
+      - name: Publicar pacote completo (CSVs, Logs e Gráficos)
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: results-tema4-run-${{ github.run_number }}
+          name: resultados-completos-estadio-run-${{ github.run_number }}
           path: results/tema4_energia_qoe/
           retention-days: 30
