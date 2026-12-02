@@ -22,20 +22,19 @@ ns-3.48/scratch/
 
 ### 🔴 Cenário 1: Sem SDN (Roteamento IP Convencional / Baseline)
 * **Arquivos:** `sdn-5g-energy-baseline.cc` ou `sdn-5g-energy-qoe.cc --enableSdn=0`
-* **Topologia:** **Estádio de Futebol com 10 gNBs** em anel elíptico interno ($3.5\text{ GHz}$, $100\text{ MHz}$, UMi LOS com Handover X2 ativo) e **100 UEs** nas arquibancadas (`1` cliente móvel de streaming EvalVid H.264 + `99` UEs gerando tráfego de fundo a `300 kbps` cada $\approx 30\text{ Mbps}$ agregados).
-* **Dinâmica de Energia:** **Sem controlador SDN, nenhuma antena é desligada** (`10/10` gNBs permanecem ativas durante toda a simulação, com `0` antenas em *Sleep Mode* e consumo total de energia).
-* **Comportamento da Rede:** Roteamento IP tradicional com fila única FIFO (`DropTail` limitada a 30 pacotes em enlace de 25 Mbps). A carga agregada dos 100 UEs satura o backhaul (*bufferbloat* e descarte massivo).
-* **Impacto na Qualidade:** Perda de pacotes de `52.12%`, atraso médio de `204.79 ms`, PSNR colapsa para `18.00 dB` e MOS despenca para **`1.00 / 5.0`** (vídeo violado).
+* **Topologia:** **Estádio de Futebol com 10 gNBs** em anel elíptico interno ($a=80\text{ m}$, $b=58\text{ m}$, $z=25\text{ m}$, $3.5\text{ GHz}$, $100\text{ MHz}$, UMi LOS, `TxPower = 26.0 dBm`, Handover X2 ativo) e **100 UEs** nas arquibancadas ($a=135\text{ m}$, $b=95\text{ m}$), todos recebendo streaming de vídeo **EvalVid H.264** (`portas 4000..4099`).
+* **Dinâmica de Energia:** **Sem controlador SDN, nenhuma antena é desligada** (`10/10` gNBs permanecem ativas durante toda a simulação, com `0` antenas em *Sleep Mode*).
+* **Comportamento da Rede:** Backhaul único tradicional (`150 Mbps`, fila `2000p`), igualado em capacidade ao cenário Com SDN para comparação justa da gerência na rede de acesso e do *Sleep Mode*.
 
 ---
 
 ### 🟢 Cenário 2: Com SDN (OpenFlow 1.3 + Algoritmo de Exclusão com Critério MOS > 3.0)
 * **Arquivos:** `sdn-5g-energy-sdn.cc` ou `sdn-5g-energy-qoe.cc --enableSdn=1`
-* **Topologia:** Mesma topologia de **Estádio de Futebol com 10 gNBs e 100 UEs** do Cenário 1 (`simTime = 16.0s`).
+* **Topologia:** Exatamente a mesma topologia física, posições de antenas/UEs, `TxPower = 26.0 dBm` e **100 UEs com vídeo EvalVid H.264** (`portas 4000..4099`) do Cenário 1 (`simTime = 16.0s`).
 * **Gerência SDN & Algoritmo no Switch OpenFlow 1.3 (`OFSwitch13Controller`):**
-  * **Modificação de Fluxos (`FlowMods`):** O controlador aplica regras OpenFlow 1.3 nos switches (`54 FlowMods` na execução de 16s), isolando o vídeo (porta UDP 4000) em uma fatia dedicada de alta capacidade (`100 Mbps`) com portadora 5G `GBR_CONV_VIDEO` e rebalanceando o tráfego de fundo dinamicamente durante a consolidação.
-  * **Critério de Exclusão (Usuários + MOS > 3.0):** A cada iteração, o controlador seleciona a gNB ativa com **menor número de usuários conectados**, aciona *Cell Sleep Mode* (rampa $5\text{ dBm} \to -50\text{ dBm}$ com Handover X2) e mede o **MOS pós-exclusão**. Se **`MOS <= 3.0`**, a antena é **imediatamente reativada e mantida ativa**; caso **`MOS > 3.0`**, a exclusão é confirmada.
-* **Resultado:** Conclui com **3/10 antenas ativas (7 em *Sleep Mode*)**, economia energética de **`9.3%` (`815.42 J` em 16s)**, mantendo `100/100` UEs conectados e vídeo com **`3.57%` de perda**, **`11.62 ms` de atraso**, **`PSNR = 32.02 dB`** e **`MOS = 3.25 / 5.0`** (`> 3.0`).
+  * **Modificação de Fluxos (`FlowMods`):** O controlador aplica regras OpenFlow 1.3 nos switches (`flow-mod`), desviando os 100 fluxos de vídeo (`UDP 4000..4099`) do enlace primário legado (`25 Mbps`) para a fatia dedicada de alta capacidade (`150 Mbps`, fila `2000p`).
+  * **Critério de Exclusão (Usuários + MOS > 3.0):** A cada iteração, o controlador seleciona a gNB ativa com **menor número de usuários conectados**, aciona *Cell Sleep Mode* (rampa $5\text{ dBm} \to -50\text{ dBm}$ com Handover X2 forçado) e mede o **MOS pós-exclusão**. Se **`MOS <= 3.0`**, a antena é **imediatamente reativada e mantida ativa**; caso **`MOS > 3.0`**, a exclusão é confirmada.
+  * **Telemetria Real:** Ambos os cenários registram `[TIMELINE]` a cada `0.5s` (usuários por antena `gNB0..gNB9`, energia EARTH, perda, atraso, PSNR, MOS), `[HANDOVER-EVENT]` (migrações `gNB origem → gNB destino`) e `[UE-FINAL]` (métricas individuais dos 100 UEs).
 
 ---
 
@@ -118,15 +117,17 @@ Este comando executa automaticamente os dois cenários (Sem SDN e Com SDN), extr
   run_energy_qoe_experiment.bat
   ```
 
-Os resultados serão salvos automaticamente em `./results/tema4_energia_qoe/`:
-* `metricas_tema4.csv`: Tabela consolidada com Joules, Wh, Perdas, Atraso, Jitter, PSNR e MOS.
-* `grafico_linhas_qoe_temporal.png`: Série temporal do PSNR e MOS ($t=0$ a $12\text{s}$) mostrando o impacto do sleep mode.
-* `grafico_linhas_energia_temporal.png`: Série temporal de Potência (W) e Energia (J) pelo modelo EARTH.
-* `grafico_linhas_qos_temporal.png`: Série temporal de Atraso e Jitter sob sobrecarga.
-* `grafico_linhas_sensibilidade_bits_antenas.png`: Curvas de sensibilidade (Bits vs. PSNR e Antenas vs. MOS).
-* `grafico_painel_temporal_completo.png`: Painel consolidado 4x1 para artigos científicos.
-* `grafico_qos_detalhado.png` e `grafico_qoe_detalhado.png`: Gráficos comparativos de barras.
-* `sim_sem_sdn.log` e `sim_com_sdn.log`: Logs detalhados de cada simulação.
+Os resultados serão salvos automaticamente em `./results/tema4_energia_qoe/` (varrendo por padrão os bitrates `192k`, `256k`, `384k`, `500k` e `1024k`; para rodar apenas um bitrate, use ex.: `BITRATES="500k" ./run_energy_qoe_experiment.sh`):
+* `metricas_tema4.csv` e `metricas_bitrate_sweep.csv`: Tabelas consolidadas (`500k` e varredura completa) com Joules, Economia %, Vazão, Atraso, Jitter, Perdas, PSNR e MOS.
+* `grafico_energia_vs_qoe.png` e `grafico_painel_completo_sbc.png`: Painéis em barras (2×2 e 2×3) comparando Energia, QoS e QoE.
+* `grafico_qos_detalhado.png` e `grafico_qoe_detalhado.png`: Gráficos comparativos de barras de QoS e QoE.
+* `grafico_variacao_bitrate.png` e `grafico_comparativo_migracao_bitrates.png`: Curvas multi-bitrate (`192k`–`1024k`) e impacto no MOS dos UEs migrados.
+* **Séries temporais e análises reais** (geradas também por bitrate em `bitrates/<bitrate>/`):
+  * `grafico_linhas_usuarios_por_antena.png` e `grafico_heatmap_usuarios_antenas.png`: Linha do tempo de UEs por antena (`gNB 0..9`) e mapa de calor Antena × Tempo.
+  * `grafico_migracao_usuarios_antenas.png` e `grafico_mos_migracao_usuarios.png`: Handovers acumulados, matriz `gNB Origem → gNB Destino` e MOS dos UEs migrados vs. permanentes.
+  * `grafico_correlacao_usuarios_qoe.png`: Painel multidimensional (Scatter UEs/antena × MOS × PSNR + Boxplot das 10 gNBs + Área empilhada).
+  * `grafico_linhas_qoe_temporal.png`, `grafico_linhas_qos_temporal.png`, `grafico_linhas_energia_temporal.png` e `grafico_painel_temporal_completo.png`.
+* `sim_sem_sdn_<bitrate>.log` e `sim_com_sdn_<bitrate>.log`: Logs detalhados com telemetria `[TIMELINE]`, `[HANDOVER-EVENT]` e `[UE-FINAL]`.
 
 ---
 
@@ -277,13 +278,13 @@ O repositório possui workflows configurados em `.github/workflows/` para compil
    * Roda manualmente via **Actions → Run workflow** ou automaticamente em todo `push` na `main` que altere `Dockerfile`, `bofuss/**`, `ofsoftswitch13/**`, `ns-3.48/scratch/**`, `run_*.sh` ou `entrypoint.sh`.
 
 2. **Executar Simulações em Paralelo (`.github/workflows/simulation.yml` — *Run 5G SDN Simulation*):**
-   * **Estágio 1 — `build-docker`:** tenta puxar a imagem do GHCR como cache (`docker pull`), compila os cenários atuais (`docker compose build ns3-sim`) e compartilha a imagem entre os runners.
+   * **Estágio 1 — `build-docker`:** tenta puxar a imagem do GHCR como cache (`docker pull`), compila os cenários atuais (`--build-profile=release` para portabilidade entre CPUs x86_64) e compartilha a imagem entre os runners.
    * **Estágio 2 — Execução Paralela (simultânea):**
-     * `sim-sem-sdn`: gera o trace H.264 (`st_akiyo_h264.st`) e executa `sdn-5g-energy-baseline` (`16.0s`).
-     * `sim-com-sdn`: gera o trace H.264 (`st_akiyo_h264.st`) e executa `sdn-5g-energy-sdn` (`16.0s`).
+     * `sim-sem-sdn` (matriz `192k`, `256k`, `384k`, `500k`, `1024k`): gera o trace H.264 via `ffprobe` (`gen_trace.py`) e executa `sdn-5g-energy-baseline` (`16.0s`).
+     * `sim-com-sdn` (matriz `192k`, `256k`, `384k`, `500k`, `1024k`): gera o trace H.264 via `ffprobe` (`gen_trace.py`) e executa `sdn-5g-energy-sdn` (`16.0s`).
      * `sim-pipeline`: executa `./run_pipeline.sh` (pipeline EvalVid completo).
      * `sim-pbr-h264`: executa `./run_pbr_h264_experiment.sh` (SDN PBR H.264).
-   * **Estágio 3 — `gerar-graficos-tema4`:** baixa os logs de `sim-sem-sdn` e `sim-com-sdn`, consolida `metricas_tema4.csv`, gera os gráficos PNG comparativos e publica o pacote final.
+   * **Estágio 3 — `gerar-graficos-tema4`:** baixa todos os logs de `sim-sem-sdn` e `sim-com-sdn`, consolida `metricas_tema4.csv` e `metricas_bitrate_sweep.csv`, gera todos os gráficos PNG (principais e por bitrate) e publica o pacote final.
    * **Gatilhos:**
      * **Automático:** a cada `push` na branch `main` (ignorando alterações apenas em `README.md` e `*.pdf`).
      * **Manual (`Actions → Run 5G SDN Simulation → Run workflow`):** permite escolher se deseja rodar também `sim-pipeline` e `sim-pbr-h264` em paralelo (`executar_pipeline_extra: true/false`, padrão `true`).
