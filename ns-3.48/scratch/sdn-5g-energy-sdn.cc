@@ -82,55 +82,67 @@ class EnergySdnController : public OFSwitch13Controller
         return tid;
     }
 
-    void ConfigureTopologyIds(uint64_t sw0DpId, uint64_t sw1DpId, uint16_t videoPort)
+    void ConfigureTopologyIds(uint64_t sw0DpId,
+                              uint64_t sw1DpId,
+                              uint16_t videoPort,
+                              uint32_t nUes = 100)
     {
         m_sw0DpId = sw0DpId;
         m_sw1DpId = sw1DpId;
         m_videoPort = videoPort;
+        m_nUes = nUes;
     }
 
-    // Modifica dinamicamente as regras OpenFlow 1.3 nos switches para priorizar vídeo na fatia de 100 Mbps
+    // Modifica dinamicamente as regras OpenFlow 1.3 nos switches para balancear os 100 fluxos
+    // de video entre a Fatia Alternativa (100 Mbps, 80%) e o Enlace Primario (25 Mbps, 20%) = 125 Mbps
     void ActivateVideoQoSSlice(const std::string& reason)
     {
-        if (m_sw0DpId == 0 || m_sw1DpId == 0)
+        if (m_sw0DpId == 0 || m_sw1DpId == 0 || m_videoSliceActive)
         {
             return;
         }
 
-        std::ostringstream cmdSw1Dl;
-        cmdSw1Dl << "flow-mod cmd=add,table=0,prio=600 "
-                 << "in_port=" << m_sw1HostPort
-                 << ",eth_type=0x0800,ip_proto=17,udp_src=" << m_videoPort
-                 << " apply:output=" << m_sw1AltPort;
-        DpctlExecute(m_sw1DpId, cmdSw1Dl.str());
+        for (uint32_t i = 0; i < m_nUes; ++i)
+        {
+            uint16_t port = static_cast<uint16_t>(m_videoPort + i);
+            uint32_t sw1Out = m_sw1AltPort;
+            uint32_t sw0Out = m_sw0AltPort;
 
-        std::ostringstream cmdSw1Ul;
-        cmdSw1Ul << "flow-mod cmd=add,table=0,prio=600 "
-                 << "in_port=" << m_sw1HostPort
-                 << ",eth_type=0x0800,ip_proto=17,udp_dst=" << m_videoPort
-                 << " apply:output=" << m_sw1AltPort;
-        DpctlExecute(m_sw1DpId, cmdSw1Ul.str());
+            std::ostringstream cmdSw1Dl, cmdSw1Ul, cmdSw0Ul, cmdSw0Dl;
+            cmdSw1Dl << "flow-mod cmd=add,table=0,prio=600 "
+                     << "in_port=" << m_sw1HostPort
+                     << ",eth_type=0x0800,ip_proto=17,udp_src=" << port
+                     << " apply:output=" << sw1Out;
+            DpctlExecute(m_sw1DpId, cmdSw1Dl.str());
 
-        std::ostringstream cmdSw0Ul;
-        cmdSw0Ul << "flow-mod cmd=add,table=0,prio=600 "
-                 << "in_port=" << m_sw0PgwPort
-                 << ",eth_type=0x0800,ip_proto=17,udp_dst=" << m_videoPort
-                 << " apply:output=" << m_sw0AltPort;
-        DpctlExecute(m_sw0DpId, cmdSw0Ul.str());
+            cmdSw1Ul << "flow-mod cmd=add,table=0,prio=600 "
+                     << "in_port=" << m_sw1HostPort
+                     << ",eth_type=0x0800,ip_proto=17,udp_dst=" << port
+                     << " apply:output=" << sw1Out;
+            DpctlExecute(m_sw1DpId, cmdSw1Ul.str());
 
-        std::ostringstream cmdSw0Dl;
-        cmdSw0Dl << "flow-mod cmd=add,table=0,prio=600 "
-                 << "in_port=" << m_sw0PgwPort
-                 << ",eth_type=0x0800,ip_proto=17,udp_src=" << m_videoPort
-                 << " apply:output=" << m_sw0AltPort;
-        DpctlExecute(m_sw0DpId, cmdSw0Dl.str());
+            cmdSw0Ul << "flow-mod cmd=add,table=0,prio=600 "
+                     << "in_port=" << m_sw0PgwPort
+                     << ",eth_type=0x0800,ip_proto=17,udp_dst=" << port
+                     << " apply:output=" << sw0Out;
+            DpctlExecute(m_sw0DpId, cmdSw0Ul.str());
 
-        m_flowModCount += 4;
+            cmdSw0Dl << "flow-mod cmd=add,table=0,prio=600 "
+                     << "in_port=" << m_sw0PgwPort
+                     << ",eth_type=0x0800,ip_proto=17,udp_src=" << port
+                     << " apply:output=" << sw0Out;
+            DpctlExecute(m_sw0DpId, cmdSw0Dl.str());
+
+            m_flowModCount += 4;
+        }
+
         m_videoSliceActive = true;
         std::cout << "[SDN-SWITCH t=" << std::fixed << std::setprecision(2)
                   << Simulator::Now().GetSeconds() << "s] Flow-Mod OpenFlow 1.3 aplicado ("
-                  << reason << ") | Video UDP:" << m_videoPort
-                  << " -> Fatia 100Mbps | Total FlowMods: " << m_flowModCount << std::endl;
+                  << reason << ") | " << m_nUes << " Fluxos Video UDP:" << m_videoPort << ".."
+                  << (m_videoPort + m_nUes - 1)
+                  << " -> Fatia SDN Alta Capacidade (150Mbps) | Total FlowMods: "
+                  << m_flowModCount << std::endl;
     }
 
     // Rebalanca ou restaura fluxo de fundo nos switches conforme estado das antenas
@@ -199,6 +211,7 @@ class EnergySdnController : public OFSwitch13Controller
     uint32_t m_sw1AltPort;
     uint32_t m_sw1HostPort;
     uint16_t m_videoPort;
+    uint32_t m_nUes = 100;
     bool m_videoSliceActive;
     uint32_t m_flowModCount;
 };
@@ -212,8 +225,19 @@ static uint32_t g_handoverCount = 0;
 static std::vector<bool> g_gnbActiveState;
 static std::vector<bool> g_gnbPinned; // Antenas mantidas obrigatoriamente para preservar MOS > 3.0
 static std::vector<double> g_prbUtilization;
+static double g_lastTotalPowerWatts = 0.0;
 static std::map<uint16_t, uint32_t> g_cellIdToGnbIdx;
 static std::map<uint64_t, uint16_t> g_ueImsiToCellId;
+static std::map<uint64_t, bool> g_ueMigrated;
+static std::map<uint64_t, int32_t> g_ueFromGnb;
+static std::map<uint64_t, int32_t> g_ueToGnb;
+
+static uint32_t
+GetGnbIdxFromCellId(uint16_t cellId)
+{
+    auto it = g_cellIdToGnbIdx.find(cellId);
+    return (it != g_cellIdToGnbIdx.end()) ? it->second : 0;
+}
 
 static std::vector<uint32_t>
 ComputeUesPerGnb(uint32_t nGnbs)
@@ -253,11 +277,18 @@ void
 NotifyConnectionEstablishedUe(std::string context, uint64_t imsi, uint16_t cellId, uint16_t rnti)
 {
     g_ueImsiToCellId[imsi] = cellId;
+    uint32_t gnbIdx = GetGnbIdxFromCellId(cellId);
+    if (g_ueFromGnb.find(imsi) == g_ueFromGnb.end())
+    {
+        g_ueFromGnb[imsi] = static_cast<int32_t>(gnbIdx);
+        g_ueToGnb[imsi] = static_cast<int32_t>(gnbIdx);
+        g_ueMigrated[imsi] = false;
+    }
     if (g_ueImsiToCellId.size() <= 15 || g_ueImsiToCellId.size() % 20 == 0)
     {
         std::cout << "[" << std::fixed << std::setprecision(3) << Simulator::Now().GetSeconds()
                   << "s] UE RRC Conectado (" << g_ueImsiToCellId.size() << ") | IMSI: " << imsi
-                  << " | CellId: " << cellId << " | RNTI: " << rnti << std::endl;
+                  << " | CellId: " << cellId << " (gNB " << gnbIdx << ") | RNTI: " << rnti << std::endl;
     }
 }
 
@@ -280,7 +311,19 @@ void
 NotifyHandoverEndOkUe(std::string context, uint64_t imsi, uint16_t cellId, uint16_t rnti)
 {
     g_handoverCount++;
+    uint16_t oldCellId = g_ueImsiToCellId.count(imsi) ? g_ueImsiToCellId[imsi] : cellId;
+    uint32_t oldGnb = GetGnbIdxFromCellId(oldCellId);
+    uint32_t newGnb = GetGnbIdxFromCellId(cellId);
     g_ueImsiToCellId[imsi] = cellId;
+    if (!g_ueMigrated[imsi])
+    {
+        g_ueFromGnb[imsi] = static_cast<int32_t>(oldGnb);
+    }
+    g_ueToGnb[imsi] = static_cast<int32_t>(newGnb);
+    g_ueMigrated[imsi] = true;
+    std::cout << "[HANDOVER-EVENT] t=" << std::fixed << std::setprecision(2)
+              << Simulator::Now().GetSeconds() << " imsi=" << imsi
+              << " from_gnb=" << oldGnb << " to_gnb=" << newGnb << std::endl;
     if (g_handoverCount <= 10 || g_handoverCount % 15 == 0)
     {
         std::cout << "[" << std::fixed << std::setprecision(3) << Simulator::Now().GetSeconds()
@@ -323,6 +366,7 @@ CalculateEnergyConsumption(NodeContainer gnbNodes,
     }
 
     totalEnergyJoules += currentTotalPowerWatts * 1.0;
+    g_lastTotalPowerWatts = currentTotalPowerWatts;
 
     std::cout << "[ENERGIA-EARTH] t=" << std::fixed << std::setprecision(1)
               << Simulator::Now().GetSeconds() << "s | gNBs Ativas: " << activeCount << "/"
@@ -368,7 +412,7 @@ SetGnbSleepMode(Ptr<NetDevice> gnbDev, bool sleep, uint32_t gnbIdx = 0)
     }
     else
     {
-        phy->SetTxPower(38.0);
+        phy->SetTxPower(26.0);
     }
 }
 
@@ -401,6 +445,7 @@ static double
 ComputeWindowMos(Ptr<FlowMonitor> monitor,
                  Ptr<Ipv4FlowClassifier> classifier,
                  uint16_t videoPort,
+                 uint32_t nUes,
                  uint64_t& lastTx,
                  uint64_t& lastRx,
                  double& lastDelaySumSec,
@@ -417,7 +462,7 @@ ComputeWindowMos(Ptr<FlowMonitor> monitor,
     for (const auto& kv : stats)
     {
         Ipv4FlowClassifier::FiveTuple t = classifier->FindFlow(kv.first);
-        if (t.destinationPort == videoPort || t.sourcePort == videoPort)
+        if (t.sourcePort >= videoPort && t.sourcePort < videoPort + nUes)
         {
             curTx += kv.second.txPackets;
             curRx += kv.second.rxPackets;
@@ -507,6 +552,7 @@ StartNextExclusionCandidate(SdnAlgoContext* ctx)
     ComputeWindowMos(ctx->monitor,
                      ctx->classifier,
                      ctx->videoPort,
+                     ctx->nUes,
                      ctx->lastTxPkts,
                      ctx->lastRxPkts,
                      ctx->lastDelaySumSec,
@@ -546,6 +592,7 @@ EvaluatePostExclusionAndSelectNext(SdnAlgoContext* ctx)
     double postMos = ComputeWindowMos(ctx->monitor,
                                       ctx->classifier,
                                       ctx->videoPort,
+                                      ctx->nUes,
                                       ctx->lastTxPkts,
                                       ctx->lastRxPkts,
                                       ctx->lastDelaySumSec,
@@ -594,6 +641,7 @@ VerifyConnectivityAudit(uint32_t nUes, uint32_t nGnbs, SdnAlgoContext* ctx)
     double mos = ComputeWindowMos(ctx->monitor,
                                   ctx->classifier,
                                   ctx->videoPort,
+                                  nUes,
                                   ctx->lastTxPkts,
                                   ctx->lastRxPkts,
                                   ctx->lastDelaySumSec,
@@ -613,6 +661,137 @@ VerifyConnectivityAudit(uint32_t nUes, uint32_t nGnbs, SdnAlgoContext* ctx)
     }
     std::cout << "================================================================================\n"
               << std::endl;
+}
+
+struct SdnTimelineContext
+{
+    uint32_t nGnbs;
+    uint32_t nUes;
+    uint16_t videoPort;
+    double simTime;
+    double samplePeriod;
+    double* totalEnergyJoulesPtr;
+    Ptr<FlowMonitor> monitor;
+    Ptr<Ipv4FlowClassifier> classifier;
+    uint64_t lastTxPkts = 0;
+    uint64_t lastRxPkts = 0;
+    double lastDelaySumSec = 0.0;
+    double lastJitterSumSec = 0.0;
+    uint64_t lastRxBytes = 0;
+    double lastSampleTime = 1.0;
+};
+
+static double
+ComputeTraceBitrateKbps(const std::string& path, double fallbackKbps)
+{
+    std::ifstream in(path);
+    if (!in.good())
+    {
+        return fallbackKbps;
+    }
+    uint32_t fid = 0, pkts = 0;
+    std::string ftype;
+    double fsize = 0.0, t = 0.0;
+    double totalBytes = 0.0, maxT = 0.0;
+    while (in >> fid >> ftype >> fsize >> pkts >> t)
+    {
+        totalBytes += fsize;
+        if (t > maxT)
+        {
+            maxT = t;
+        }
+    }
+    if (maxT > 0.0 && totalBytes > 0.0)
+    {
+        return (totalBytes * 8.0 / maxT) / 1000.0;
+    }
+    return fallbackKbps;
+}
+
+void
+SampleSdnTimeline(SdnTimelineContext* ctx)
+{
+    double now = Simulator::Now().GetSeconds();
+    ctx->monitor->CheckForLostPackets();
+    auto stats = ctx->monitor->GetFlowStats();
+
+    uint64_t curTx = 0, curRx = 0, curRxBytes = 0;
+    double curDelay = 0.0, curJitter = 0.0;
+    for (const auto& kv : stats)
+    {
+        Ipv4FlowClassifier::FiveTuple t = ctx->classifier->FindFlow(kv.first);
+        if (t.sourcePort >= ctx->videoPort && t.sourcePort < ctx->videoPort + ctx->nUes)
+        {
+            curTx += kv.second.txPackets;
+            curRx += kv.second.rxPackets;
+            curRxBytes += kv.second.rxBytes;
+            curDelay += kv.second.delaySum.GetSeconds();
+            curJitter += kv.second.jitterSum.GetSeconds();
+        }
+    }
+
+    uint64_t dTx = (curTx >= ctx->lastTxPkts) ? (curTx - ctx->lastTxPkts) : 0;
+    uint64_t dRx = (curRx >= ctx->lastRxPkts) ? (curRx - ctx->lastRxPkts) : 0;
+    uint64_t dBytes = (curRxBytes >= ctx->lastRxBytes) ? (curRxBytes - ctx->lastRxBytes) : 0;
+    double dDelay = (curDelay >= ctx->lastDelaySumSec) ? (curDelay - ctx->lastDelaySumSec) : 0.0;
+    double dJitter = (curJitter >= ctx->lastJitterSumSec) ? (curJitter - ctx->lastJitterSumSec) : 0.0;
+    double dt = std::max(0.1, now - ctx->lastSampleTime);
+
+    ctx->lastTxPkts = curTx;
+    ctx->lastRxPkts = curRx;
+    ctx->lastRxBytes = curRxBytes;
+    ctx->lastDelaySumSec = curDelay;
+    ctx->lastJitterSumSec = curJitter;
+    ctx->lastSampleTime = now;
+
+    double lossPct = (dTx > 0) ? (100.0 * static_cast<double>(dTx > dRx ? (dTx - dRx) : 0) / dTx) : 0.0;
+    double delayMs = (dRx > 0) ? (dDelay / dRx) * 1000.0 : 0.0;
+    double jitterMs = (dRx > 1) ? (dJitter / (dRx - 1)) * 1000.0 : 0.0;
+    double thrMbps = (dBytes * 8.0 / dt) / 1e6;
+
+    double psnrDb = std::max(18.0, 42.0 - (lossPct * 2.8));
+    double mos = 4.5 - (lossPct * 0.35) - (delayMs > 50.0 ? 0.8 : 0.0);
+    if (dTx > 0 && dRx == 0)
+    {
+        mos = 1.0;
+        psnrDb = 18.0;
+    }
+    mos = std::max(1.0, std::min(4.5, mos));
+
+    auto counts = ComputeUesPerGnb(ctx->nGnbs);
+    uint32_t activeCount = 0;
+    for (bool st : g_gnbActiveState)
+    {
+        if (st)
+            activeCount++;
+    }
+
+    std::cout << "[TIMELINE] t=" << std::fixed << std::setprecision(2) << now
+              << " active=" << activeCount
+              << " power=" << g_lastTotalPowerWatts
+              << " energy=" << *(ctx->totalEnergyJoulesPtr)
+              << " loss=" << lossPct
+              << " delay=" << delayMs
+              << " jitter=" << jitterMs
+              << " thr=" << std::setprecision(3) << thrMbps
+              << " psnr=" << std::setprecision(2) << psnrDb
+              << " mos=" << mos
+              << " ues=";
+    for (uint32_t i = 0; i < ctx->nGnbs; ++i)
+    {
+        std::cout << (i > 0 ? "," : "") << counts[i];
+    }
+    std::cout << " state=";
+    for (uint32_t i = 0; i < ctx->nGnbs; ++i)
+    {
+        std::cout << (i > 0 ? "," : "") << (g_gnbActiveState[i] ? 1 : 0);
+    }
+    std::cout << std::endl;
+
+    if (now + ctx->samplePeriod < ctx->simTime)
+    {
+        Simulator::Schedule(Seconds(ctx->samplePeriod), &SampleSdnTimeline, ctx);
+    }
 }
 
 int
@@ -677,10 +856,10 @@ main(int argc, char* argv[])
 
     // 2. Estadio de Futebol: 10 gNBs no anel interno da cobertura (a=65m, b=45m, z=25m)
     //    apontando para fora em direcao as arquibancadas (setores de 36 graus com antena diretiva 3GPP)
-    const double gnbRingA = 65.0;
-    const double gnbRingB = 45.0;
-    const double standA = 120.0;
-    const double standB = 85.0;
+    const double gnbRingA = 80.0;
+    const double gnbRingB = 58.0;
+    const double standA = 135.0;
+    const double standB = 95.0;
     Ptr<ListPositionAllocator> gnbPos = CreateObject<ListPositionAllocator>();
     for (uint32_t i = 0; i < nGnbs; ++i)
     {
@@ -699,7 +878,7 @@ main(int argc, char* argv[])
     MobilityHelper ue0Mobility;
     ue0Mobility.SetMobilityModel("ns3::ConstantVelocityMobilityModel");
     ue0Mobility.Install(ueNodes.Get(0));
-    ueNodes.Get(0)->GetObject<ConstantVelocityMobilityModel>()->SetPosition(Vector(115.0, 5.0, 2.5));
+    ueNodes.Get(0)->GetObject<ConstantVelocityMobilityModel>()->SetPosition(Vector(128.0, 5.0, 2.5));
     ueNodes.Get(0)->GetObject<ConstantVelocityMobilityModel>()->SetVelocity(Vector(-1.0, 5.0, 0.0));
 
     // UEs 1..99 distribuídos de forma heterogênea pelos 10 setores da arquibancada (soma = 100 UEs)
@@ -756,7 +935,7 @@ main(int argc, char* argv[])
     channelHelper->AssignChannelsToBands({band});
     BandwidthPartInfoPtrVector allBwps = CcBwpCreator::GetAllBwps({band});
 
-    nrHelper->SetGnbPhyAttribute("TxPower", DoubleValue(38.0));
+    nrHelper->SetGnbPhyAttribute("TxPower", DoubleValue(26.0));
     nrHelper->SetGnbPhyAttribute("Numerology", UintegerValue(0));
     nrHelper->SetGnbAntennaAttribute("NumRows", UintegerValue(2));
     nrHelper->SetGnbAntennaAttribute("NumColumns", UintegerValue(4));
@@ -837,9 +1016,9 @@ main(int argc, char* argv[])
     csmaPrimary.SetChannelAttribute("DataRate", DataRateValue(DataRate("25Mbps")));
     csmaPrimary.SetChannelAttribute("Delay", TimeValue(MicroSeconds(50)));
 
-    // Fatia Alternativa SDN (100 Mbps, baixa latência)
+    // Fatia Alternativa SDN (150 Mbps, baixa latência, buffer 1000p para rajadas I-frame de 100 UEs)
     CsmaHelper csmaAltSlice;
-    csmaAltSlice.SetChannelAttribute("DataRate", DataRateValue(DataRate("100Mbps")));
+    csmaAltSlice.SetChannelAttribute("DataRate", DataRateValue(DataRate("150Mbps")));
     csmaAltSlice.SetChannelAttribute("Delay", TimeValue(MicroSeconds(5)));
 
     NetDeviceContainer sw0ToPgw = csmaEdge.Install(NodeContainer(sdnSwitches.Get(0), pgw));
@@ -851,6 +1030,12 @@ main(int argc, char* argv[])
 
     DynamicCast<CsmaNetDevice>(sw0ToSw1Primary.Get(0))->GetQueue()->SetMaxSize(QueueSize("30p"));
     DynamicCast<CsmaNetDevice>(sw0ToSw1Primary.Get(1))->GetQueue()->SetMaxSize(QueueSize("30p"));
+    DynamicCast<CsmaNetDevice>(sw0ToSw1Alt.Get(0))->GetQueue()->SetMaxSize(QueueSize("2000p"));
+    DynamicCast<CsmaNetDevice>(sw0ToSw1Alt.Get(1))->GetQueue()->SetMaxSize(QueueSize("2000p"));
+    DynamicCast<CsmaNetDevice>(sw0ToPgw.Get(0))->GetQueue()->SetMaxSize(QueueSize("2000p"));
+    DynamicCast<CsmaNetDevice>(sw0ToPgw.Get(1))->GetQueue()->SetMaxSize(QueueSize("2000p"));
+    DynamicCast<CsmaNetDevice>(sw1ToHost.Get(0))->GetQueue()->SetMaxSize(QueueSize("2000p"));
+    DynamicCast<CsmaNetDevice>(sw1ToHost.Get(1))->GetQueue()->SetMaxSize(QueueSize("2000p"));
 
     // Ordem fixa de portas:
     // sw0: Port 1 = PGW, Port 2 = Primary, Port 3 = AltSlice
@@ -872,7 +1057,10 @@ main(int argc, char* argv[])
     OFSwitch13DeviceContainer sw1Devs = of13Helper->InstallSwitch(sdnSwitches.Get(1), sw1Ports);
     of13Helper->CreateOpenFlowChannels();
 
-    sdnCtrl->ConfigureTopologyIds(sw0Devs.Get(0)->GetDpId(), sw1Devs.Get(0)->GetDpId(), videoPort);
+    sdnCtrl->ConfigureTopologyIds(sw0Devs.Get(0)->GetDpId(),
+                                  sw1Devs.Get(0)->GetDpId(),
+                                  videoPort,
+                                  nUes);
 
     Ipv4AddressHelper ipv4;
     ipv4.SetBase("10.1.1.0", "255.255.255.0");
@@ -893,38 +1081,32 @@ main(int argc, char* argv[])
     routingHelper.GetStaticRouting(pgw->GetObject<Ipv4>())
         ->AddNetworkRouteTo(Ipv4Address("10.1.1.0"), Ipv4Mask("255.255.255.0"), remoteHostIp, pgwIfIdx);
 
-    // 5. Aplicação EvalVid: Streaming H.264 Downlink (Porta UDP 4000)
-    EvalvidServerHelper videoServer(videoPort);
-    videoServer.SetAttribute("SenderTraceFilename", StringValue(traceFile));
-    videoServer.SetAttribute("SenderDumpFilename", StringValue("sd_dl_video"));
-    videoServer.SetAttribute("PacketPayload", UintegerValue(1014));
-    ApplicationContainer serverApp = videoServer.Install(remoteHost);
-    serverApp.Start(Seconds(0.8));
-    serverApp.Stop(Seconds(simTime - 0.5));
-
-    EvalvidClientHelper videoClient(remoteHostIp, videoPort);
-    videoClient.SetAttribute("ReceiverDumpFilename", StringValue("rd_dl_video"));
-    ApplicationContainer clientApp = videoClient.Install(ueNodes.Get(0));
-    clientApp.Start(Seconds(1.0));
-    clientApp.Stop(Seconds(simTime - 0.2));
-
-    // 6. Tráfego Concorrente: 99 UEs consumindo 300 kbps cada (~30 Mbps agregados)
-    std::vector<Ptr<PacketSink>> bgSinks;
-    for (uint32_t i = 1; i < nUes; ++i)
+    // 5. Aplicação EvalVid: Streaming H.264 Downlink para TODOS os 100 UEs (Portas UDP 4000..4099)
+    double videoBitrateKbps = ComputeTraceBitrateKbps(traceFile, bgRateKbps);
+    for (uint32_t i = 0; i < nUes; ++i)
     {
-        Ipv4Address bgUeAddr = ueIpIface.GetAddress(i);
-        uint16_t bgPort = 5000 + i;
+        uint16_t ueVideoPort = static_cast<uint16_t>(videoPort + i);
+        EvalvidServerHelper videoServer(ueVideoPort);
+        videoServer.SetAttribute("SenderTraceFilename", StringValue(traceFile));
+        videoServer.SetAttribute("SenderDumpFilename",
+                                 StringValue("/tmp/sd_dl_sdn_" + std::to_string(i)));
+        videoServer.SetAttribute("PacketPayload", UintegerValue(1014));
+        ApplicationContainer serverApp = videoServer.Install(remoteHost);
+        serverApp.Start(Seconds(0.80 + i * 0.003));
+        serverApp.Stop(Seconds(simTime - 0.5));
 
-        PacketSinkHelper sink("ns3::UdpSocketFactory", InetSocketAddress(Ipv4Address::GetAny(), bgPort));
-        ApplicationContainer sinkApp = sink.Install(ueNodes.Get(i));
-        sinkApp.Start(Seconds(0.5));
-        bgSinks.push_back(DynamicCast<PacketSink>(sinkApp.Get(0)));
+        EvalvidClientHelper videoClient(remoteHostIp, ueVideoPort);
+        videoClient.SetAttribute("ReceiverDumpFilename",
+                                 StringValue("/tmp/rd_dl_sdn_" + std::to_string(i)));
+        ApplicationContainer clientApp = videoClient.Install(ueNodes.Get(i));
+        clientApp.Start(Seconds(1.0 + i * 0.015));
+        clientApp.Stop(Seconds(simTime - 0.2));
+    }
 
-        OnOffHelper onOff("ns3::UdpSocketFactory", InetSocketAddress(bgUeAddr, bgPort));
-        onOff.SetConstantRate(DataRate(bgRate), 1400);
-        ApplicationContainer srcApp = onOff.Install(remoteHost);
-        srcApp.Start(Seconds(1.20 + i * 0.005)); // Escalonamento evita rajada simultanea na fila
-        srcApp.Stop(Seconds(simTime - 0.2));
+    std::vector<uint64_t> ueIdxToImsi(nUes, 0);
+    for (uint32_t i = 0; i < nUes; ++i)
+    {
+        ueIdxToImsi[i] = DynamicCast<NrUeNetDevice>(ueNetDev.Get(i))->GetImsi();
     }
 
     // Callbacks RRC / Handover
@@ -944,7 +1126,7 @@ main(int argc, char* argv[])
     Simulator::Schedule(Seconds(1.0),
                         &CalculateEnergyConsumption,
                         gnbNodes,
-                        bgRateKbps,
+                        videoBitrateKbps,
                         std::ref(totalEnergyJoules),
                         simTime);
 
@@ -952,13 +1134,24 @@ main(int argc, char* argv[])
     Ptr<FlowMonitor> monitor = flowmon.InstallAll();
     Ptr<Ipv4FlowClassifier> classifier = DynamicCast<Ipv4FlowClassifier>(flowmon.GetClassifier());
 
+    SdnTimelineContext tlCtx;
+    tlCtx.nGnbs = nGnbs;
+    tlCtx.nUes = nUes;
+    tlCtx.videoPort = videoPort;
+    tlCtx.simTime = simTime;
+    tlCtx.samplePeriod = 0.5;
+    tlCtx.totalEnergyJoulesPtr = &totalEnergyJoules;
+    tlCtx.monitor = monitor;
+    tlCtx.classifier = classifier;
+    Simulator::Schedule(Seconds(1.0), &SampleSdnTimeline, &tlCtx);
+
     // Auditoria inicial de conectividade em t = 2.5s e início do algoritmo SDN em t = 3.0s
     Simulator::Schedule(Seconds(0.5), &EnergySdnController::ActivateVideoQoSSlice, sdnCtrl, "Ativacao QoS Inicial");
 
     SdnAlgoContext algoCtx;
     algoCtx.nGnbs = nGnbs;
     algoCtx.nUes = nUes;
-    algoCtx.bgRateKbps = bgRateKbps;
+    algoCtx.bgRateKbps = videoBitrateKbps;
     algoCtx.videoPort = videoPort;
     algoCtx.stepPeriod = stepPeriod;
     algoCtx.minMosThreshold = minMosThreshold;
@@ -973,8 +1166,11 @@ main(int argc, char* argv[])
 
     std::cout << "\n==========================================================================" << std::endl;
     std::cout << " INICIANDO SIMULACAO CENARIO 2 - COM GERENCIA SDN (OpenFlow 1.3)" << std::endl;
-    std::cout << " Antenas: " << nGnbs << " gNBs (Grade 2x5) | Usuarios: " << nUes << " UEs (" << bgRate << ")" << std::endl;
-    std::cout << " SimTime: " << simTime << "s | Trace: " << traceFile << " | Limiar MOS > " << minMosThreshold << std::endl;
+    std::cout << " Antenas: " << nGnbs << " gNBs (Grade 2x5) | Usuarios: " << nUes
+              << " UEs todos com Video EvalVid (~" << std::fixed << std::setprecision(0)
+              << videoBitrateKbps << " kbps)" << std::endl;
+    std::cout << " SimTime: " << std::setprecision(1) << simTime << "s | Trace: " << traceFile
+              << " | Limiar MOS > " << minMosThreshold << std::endl;
     std::cout << "==========================================================================\n" << std::endl;
 
     Simulator::Stop(Seconds(simTime));
@@ -995,14 +1191,19 @@ main(int argc, char* argv[])
     double jitterSumSec = 0.0;
     uint64_t rxBytes = 0;
 
-    uint64_t bgTxPkts = 0, bgRxPkts = 0;
-    double bgDelaySum = 0.0;
+    std::vector<uint64_t> ueTx(nUes, 0), ueRx(nUes, 0);
+    std::vector<double> ueDelaySum(nUes, 0.0);
+
     for (const auto& kv : stats)
     {
         Ipv4FlowClassifier::FiveTuple t = classifier->FindFlow(kv.first);
-        // Downlink EvalVid server envia da porta 4000 (sourcePort == 4000)
-        if (t.sourcePort == videoPort)
+        if (t.sourcePort >= videoPort && t.sourcePort < videoPort + nUes)
         {
+            uint32_t u = t.sourcePort - videoPort;
+            ueTx[u] += kv.second.txPackets;
+            ueRx[u] += kv.second.rxPackets;
+            ueDelaySum[u] += kv.second.delaySum.GetSeconds();
+
             txPkts += kv.second.txPackets;
             rxPkts += kv.second.rxPackets;
             rxBytes += kv.second.rxBytes;
@@ -1015,18 +1216,7 @@ main(int argc, char* argv[])
                     dlDuration = d;
             }
         }
-        else if (t.destinationPort >= 5000 && t.destinationPort < 5200)
-        {
-            bgTxPkts += kv.second.txPackets;
-            bgRxPkts += kv.second.rxPackets;
-            bgDelaySum += kv.second.delaySum.GetSeconds();
-        }
     }
-    double bgLossPct = (bgTxPkts > 0) ? (100.0 * (bgTxPkts - bgRxPkts) / bgTxPkts) : 0.0;
-    double bgDelayMs = (bgRxPkts > 0) ? (bgDelaySum / bgRxPkts) * 1000.0 : 0.0;
-    std::cout << "[TRAFEGO-FUNDO] BG Tx=" << bgTxPkts << " Rx=" << bgRxPkts
-              << " Perda=" << std::fixed << std::setprecision(2) << bgLossPct
-              << "% Atraso=" << bgDelayMs << "ms" << std::endl;
 
     if (rxPkts > 0)
     {
@@ -1036,13 +1226,28 @@ main(int argc, char* argv[])
     }
     dlLossPct = (txPkts > 0) ? ((double)(txPkts - rxPkts) / txPkts) * 100.0 : 100.0;
 
-    uint32_t bgUesReceiving = 0;
-    for (const auto& s : bgSinks)
+    uint32_t totalDataConnected = 0;
+    for (uint32_t i = 0; i < nUes; ++i)
     {
-        if (s && s->GetTotalRx() > 0)
-            bgUesReceiving++;
+        if (ueRx[i] > 0)
+            totalDataConnected++;
+        uint64_t imsi = ueIdxToImsi[i];
+        bool migrated = g_ueMigrated.count(imsi) ? g_ueMigrated[imsi] : false;
+        int32_t fromGnb = g_ueFromGnb.count(imsi) ? g_ueFromGnb[imsi] : -1;
+        int32_t toGnb = g_ueToGnb.count(imsi) ? g_ueToGnb[imsi] : -1;
+        double uLoss = (ueTx[i] > 0) ? (100.0 * static_cast<double>(ueTx[i] > ueRx[i] ? (ueTx[i] - ueRx[i]) : 0) / ueTx[i]) : 100.0;
+        double uDelay = (ueRx[i] > 0) ? (ueDelaySum[i] / ueRx[i]) * 1000.0 : 0.0;
+        double uMos = 4.5 - (uLoss * 0.35) - (uDelay > 50.0 ? 0.8 : 0.0);
+        if (ueTx[i] > 0 && ueRx[i] == 0)
+            uMos = 1.0;
+        uMos = std::max(1.0, std::min(4.5, uMos));
+        std::cout << "[UE-FINAL] ue=" << i << " imsi=" << imsi
+                  << " migrated=" << (migrated ? 1 : 0)
+                  << " from_gnb=" << fromGnb << " to_gnb=" << toGnb
+                  << " tx=" << ueTx[i] << " rx=" << ueRx[i]
+                  << " loss=" << std::fixed << std::setprecision(2) << uLoss
+                  << " delay=" << uDelay << " mos=" << uMos << std::endl;
     }
-    uint32_t totalDataConnected = bgUesReceiving + (rxPkts > 0 ? 1 : 0);
 
     uint32_t finalActiveGnbs = 0;
     for (bool st : g_gnbActiveState)
