@@ -88,7 +88,7 @@ jobs:
               echo "[2/3] Gerando hint track RTP (MP4Box)..."
               MP4Box -hint -mtu 1024 -fps 30 /tmp/akiyo_h264.mp4
               echo "[3/3] Gerando trace EvalVid (mp4trace)..."
-              mp4trace -f -s 127.0.0.1 12346 /tmp/akiyo_h264.mp4 > "$TRACE"
+              mp4trace -f /tmp/akiyo_h264.mp4 > "$TRACE"
             fi
             test -s "$TRACE"
             wc -l "$TRACE"
@@ -151,7 +151,7 @@ jobs:
               echo "[2/3] Gerando hint track RTP (MP4Box)..."
               MP4Box -hint -mtu 1024 -fps 30 /tmp/akiyo_h264.mp4
               echo "[3/3] Gerando trace EvalVid (mp4trace)..."
-              mp4trace -f -s 127.0.0.1 12346 /tmp/akiyo_h264.mp4 > "$TRACE"
+              mp4trace -f /tmp/akiyo_h264.mp4 > "$TRACE"
             fi
             test -s "$TRACE"
             wc -l "$TRACE"
