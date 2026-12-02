@@ -588,15 +588,16 @@ main(int argc, char* argv[])
     internet.Install(routerNode);
 
     PointToPointHelper p2pBottleneck;
-    p2pBottleneck.SetDeviceAttribute("DataRate", StringValue("25Mbps")); // Gargalo sob 100 UEs (30 Mbps)
-    p2pBottleneck.SetChannelAttribute("Delay", StringValue("4ms"));
-    p2pBottleneck.SetQueue("ns3::DropTailQueue<Packet>", "MaxSize", QueueSizeValue(QueueSize("30p")));
+    p2pBottleneck.SetDeviceAttribute("DataRate", StringValue("150Mbps"));
+    p2pBottleneck.SetChannelAttribute("Delay", StringValue("5us"));
+    p2pBottleneck.SetQueue("ns3::DropTailQueue<Packet>", "MaxSize", QueueSizeValue(QueueSize("2000p")));
 
     NetDeviceContainer devRouterHost = p2pBottleneck.Install(routerNode, remoteHost);
 
     PointToPointHelper p2pCore;
     p2pCore.SetDeviceAttribute("DataRate", StringValue("1Gbps"));
-    p2pCore.SetChannelAttribute("Delay", StringValue("1ms"));
+    p2pCore.SetChannelAttribute("Delay", StringValue("1us"));
+    p2pCore.SetQueue("ns3::DropTailQueue<Packet>", "MaxSize", QueueSizeValue(QueueSize("2000p")));
     NetDeviceContainer devPgwRouter = p2pCore.Install(pgw, routerNode);
 
     Ipv4AddressHelper ipv4;
@@ -700,7 +701,7 @@ main(int argc, char* argv[])
 
     std::cout << "\n==========================================================================" << std::endl;
     std::cout << " EXECUTANDO CENARIO 1: BASELINE (SEM GERENCIA SDN)" << std::endl;
-    std::cout << " Backhaul: Tradicional (Fila FIFO 30p sem OpenFlow / Sem QoS)" << std::endl;
+    std::cout << " Backhaul: Tradicional (150Mbps, fila 2000p, sem OpenFlow / Sem QoS)" << std::endl;
     std::cout << " Antenas: " << nGnbs << " gNBs (" << sleepCount << " entram em Sleep estatico em t="
               << sleepTime << "s)" << std::endl;
     std::cout << " Carga: " << nUes << " UEs todos com Video EvalVid (~" << std::fixed
