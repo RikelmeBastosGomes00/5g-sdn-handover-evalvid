@@ -15,40 +15,57 @@ if ! mkdir -p "$OUT_DIR" 2>/dev/null; then
     mkdir -p "$OUT_DIR" 2>/dev/null || sudo chown -R $USER:$USER ./results/ && mkdir -p "$OUT_DIR"
 fi
 
+BITRATES="${BITRATES:-192k 256k 384k 500k 1024k}"
+
 echo "=========================================================================="
 echo "  EXPERIMENTO TEMA 4: ENERGIA (EARTH) vs. QoE DE VIDEO H.264 (100 UEs)"
 echo "  ns-3.48 + 5G-LENA NR + OFSwitch13 + EvalVid"
-echo "  Codec: H.264 (libx264 500 kbps, GOP 30, sem B-frames)"
+echo "  Codec: H.264 (libx264, GOP 30, sem B-frames) | Bitrates: $BITRATES"
 echo "=========================================================================="
 echo ""
 
-# 0. Preparar trace de vídeo H.264 (libx264 500k, -bf 0, -g 30, -an) no volume persistente ./results
-TRACE_IN_CONTAINER="/sim/ns-3.48/results/tema4_energia_qoe/st_akiyo_h264.st"
-echo ">>> [0/2] Garantindo codificação de vídeo H.264 (500 kbps, 600 frames)..."
-docker compose run --rm ns3-sim bash -c "
-    if [ ! -s '$TRACE_IN_CONTAINER' ]; then
-        echo 'Codificando akiyo_cif.y4m para /tmp/akiyo_h264.mp4 (libx264 500k)...'
-        ffmpeg -y -v panic -stream_loop 1 -i akiyo_cif.y4m -c:v libx264 -b:v 500k -bf 0 -g 30 -an /tmp/akiyo_h264.mp4
-        MP4Box -hint -mtu 1024 /tmp/akiyo_h264.mp4 >/dev/null 2>&1
-        mp4trace -f -s 10.1.1.2 4000 1024 /tmp/akiyo_h264.mp4 > '$TRACE_IN_CONTAINER'
-        echo 'Trace st_akiyo_h264.st pronto em $TRACE_IN_CONTAINER.'
+# 0. Preparar traces de vídeo H.264 para cada bitrate no volume persistente ./results
+echo ">>> [0/2] Garantindo codificação de vídeo H.264 para bitrates: $BITRATES..."
+for BR in $BITRATES; do
+    TRACE_IN_CONTAINER="/sim/ns-3.48/results/tema4_energia_qoe/st_akiyo_h264_${BR}.st"
+    docker compose run --rm ns3-sim bash -c "
+        if [ ! -s '$TRACE_IN_CONTAINER' ]; then
+            echo 'Codificando akiyo_cif.y4m para /tmp/akiyo_h264_${BR}.mp4 (libx264 ${BR})...'
+            ffmpeg -y -v panic -stream_loop 1 -i akiyo_cif.y4m -c:v libx264 -profile:v baseline -b:v ${BR} -bf 0 -g 30 -an /tmp/akiyo_h264_${BR}.mp4
+            MP4Box -hint -mtu 1024 -fps 30 /tmp/akiyo_h264_${BR}.mp4 >/dev/null 2>&1
+            mp4trace -f -s 10.1.1.2 4000 /tmp/akiyo_h264_${BR}.mp4 > '$TRACE_IN_CONTAINER'
+            echo 'Trace st_akiyo_h264_${BR}.st pronto.'
+        fi
+    "
+done
+
+# 1 & 2. Executar Cenários Sem SDN e Com SDN para cada bitrate
+for BR in $BITRATES; do
+    TRACE_IN_CONTAINER="/sim/ns-3.48/results/tema4_energia_qoe/st_akiyo_h264_${BR}.st"
+    echo ""
+    echo ">>> [1/2] Executando Cenário 1 (${BR}): SEM GERÊNCIA SDN (sdn-5g-energy-baseline)..."
+    if ! docker compose run --rm ns3-sim ./ns3 run "sdn-5g-energy-baseline --nGnbs=10 --nUes=100 --bgRate=300kbps --simTime=16.0 --traceFile=$TRACE_IN_CONTAINER" 2>&1 | tee "$OUT_DIR/sim_sem_sdn_${BR}.log"; then
+        echo "Fallback para sdn-5g-energy-qoe..."
+        docker compose run --rm ns3-sim ./ns3 run "sdn-5g-energy-qoe --enableSdn=0 --nGnbs=10 --nUes=100 --bgRate=300kbps --simTime=16.0 --traceFile=$TRACE_IN_CONTAINER" 2>&1 | tee "$OUT_DIR/sim_sem_sdn_${BR}.log"
     fi
-"
 
-# 1. Executar Cenário 1: Sem SDN (Baseline)
-echo ""
-echo ">>> [1/2] Executando Cenário 1: SEM GERÊNCIA SDN (sdn-5g-energy-baseline)..."
-if ! docker compose run --rm ns3-sim ./ns3 run "sdn-5g-energy-baseline --nGnbs=10 --nUes=100 --bgRate=300kbps --simTime=16.0 --traceFile=$TRACE_IN_CONTAINER" 2>&1 | tee "$OUT_DIR/sim_sem_sdn.log"; then
-    echo "Fallback para sdn-5g-energy-qoe..."
-    docker compose run --rm ns3-sim ./ns3 run "sdn-5g-energy-qoe --enableSdn=0 --nGnbs=10 --nUes=100 --bgRate=300kbps --simTime=16.0 --traceFile=$TRACE_IN_CONTAINER" 2>&1 | tee "$OUT_DIR/sim_sem_sdn.log"
-fi
+    echo ""
+    echo ">>> [2/2] Executando Cenário 2 (${BR}): COM GERÊNCIA SDN (sdn-5g-energy-sdn)..."
+    if ! docker compose run --rm ns3-sim ./ns3 run "sdn-5g-energy-sdn --nGnbs=10 --nUes=100 --bgRate=300kbps --simTime=16.0 --traceFile=$TRACE_IN_CONTAINER" 2>&1 | tee "$OUT_DIR/sim_com_sdn_${BR}.log"; then
+        echo "Fallback para sdn-5g-energy-qoe..."
+        docker compose run --rm ns3-sim ./ns3 run "sdn-5g-energy-qoe --enableSdn=1 --nGnbs=10 --nUes=100 --bgRate=300kbps --simTime=16.0 --traceFile=$TRACE_IN_CONTAINER" 2>&1 | tee "$OUT_DIR/sim_com_sdn_${BR}.log"
+    fi
 
-# 2. Executar Cenário 2: Com SDN (Proposta)
-echo ""
-echo ">>> [2/2] Executando Cenário 2: COM GERÊNCIA SDN (sdn-5g-energy-sdn)..."
-if ! docker compose run --rm ns3-sim ./ns3 run "sdn-5g-energy-sdn --nGnbs=10 --nUes=100 --bgRate=300kbps --simTime=16.0 --traceFile=$TRACE_IN_CONTAINER" 2>&1 | tee "$OUT_DIR/sim_com_sdn.log"; then
-    echo "Fallback para sdn-5g-energy-qoe..."
-    docker compose run --rm ns3-sim ./ns3 run "sdn-5g-energy-qoe --enableSdn=1 --nGnbs=10 --nUes=100 --bgRate=300kbps --simTime=16.0 --traceFile=$TRACE_IN_CONTAINER" 2>&1 | tee "$OUT_DIR/sim_com_sdn.log"
+    if [ "$BR" = "500k" ]; then
+        cp -f "$OUT_DIR/sim_sem_sdn_500k.log" "$OUT_DIR/sim_sem_sdn.log"
+        cp -f "$OUT_DIR/sim_com_sdn_500k.log" "$OUT_DIR/sim_com_sdn.log"
+    fi
+done
+
+if [ ! -f "$OUT_DIR/sim_sem_sdn.log" ]; then
+    FIRST_BR=$(echo "$BITRATES" | awk '{print $1}')
+    cp -f "$OUT_DIR/sim_sem_sdn_${FIRST_BR}.log" "$OUT_DIR/sim_sem_sdn.log"
+    cp -f "$OUT_DIR/sim_com_sdn_${FIRST_BR}.log" "$OUT_DIR/sim_com_sdn.log"
 fi
 
 # 3. Extrair métricas dos logs para o CSV
@@ -96,6 +113,14 @@ CSV_FILE="$OUT_DIR/metricas_tema4.csv"
 echo "cenario,energia_joules,economia_pct,vazao_mbps,atraso_ms,jitter_ms,perda_pct,psnr_db,mos" > "$CSV_FILE"
 extrair_dados "$OUT_DIR/sim_sem_sdn.log" "Sem SDN (Baseline)" >> "$CSV_FILE"
 extrair_dados "$OUT_DIR/sim_com_sdn.log" "Com SDN (Proposta)" >> "$CSV_FILE"
+
+SWEEP_CSV="$OUT_DIR/metricas_bitrate_sweep.csv"
+echo "bitrate,bitrate_kbps,cenario,energia_joules,economia_pct,vazao_mbps,atraso_ms,jitter_ms,perda_pct,psnr_db,mos" > "$SWEEP_CSV"
+for BR in $BITRATES; do
+    BR_KBPS="${BR%k}"
+    echo "${BR},${BR_KBPS},$(extrair_dados "$OUT_DIR/sim_sem_sdn_${BR}.log" "Sem SDN (Baseline)")" >> "$SWEEP_CSV"
+    echo "${BR},${BR_KBPS},$(extrair_dados "$OUT_DIR/sim_com_sdn_${BR}.log" "Com SDN (Proposta)")" >> "$SWEEP_CSV"
+done
 
 # 4. Gerar gráficos analíticos (QoS, QoE, Séries Temporais de Linhas e Sensibilidade)
 echo ">>> Gerando gráficos analíticos nos padrões SBC (QoS, QoE e Séries Temporais)..."
