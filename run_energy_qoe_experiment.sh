@@ -31,9 +31,9 @@ for BR in $BITRATES; do
     docker compose run --rm ns3-sim bash -c "
         if [ ! -s '$TRACE_IN_CONTAINER' ]; then
             echo 'Codificando akiyo_cif.y4m para /tmp/akiyo_h264_${BR}.mp4 (libx264 ${BR})...'
-            ffmpeg -y -v panic -stream_loop 1 -i akiyo_cif.y4m -c:v libx264 -profile:v baseline -b:v ${BR} -bf 0 -g 30 -an /tmp/akiyo_h264_${BR}.mp4
+            ffmpeg -y -v error -i akiyo_cif.y4m -c:v libx264 -b:v ${BR} -bf 0 -g 30 -an /tmp/akiyo_h264_${BR}.mp4
             MP4Box -hint -mtu 1024 -fps 30 /tmp/akiyo_h264_${BR}.mp4 >/dev/null 2>&1
-            mp4trace -f -s 10.1.1.2 4000 /tmp/akiyo_h264_${BR}.mp4 > '$TRACE_IN_CONTAINER'
+            mp4trace -f -s 127.0.0.1 12346 /tmp/akiyo_h264_${BR}.mp4 > '$TRACE_IN_CONTAINER'
             echo 'Trace st_akiyo_h264_${BR}.st pronto.'
         fi
     "
