@@ -24,6 +24,32 @@ echo "  Codec: H.264 (libx264, GOP 30, sem B-frames) | Bitrates: $BITRATES"
 echo "=========================================================================="
 echo ""
 
+cat << 'PYEOF' > "$OUT_DIR/gen_trace.py"
+import sys, json, math, subprocess
+mp4_path, out_path = sys.argv[1], sys.argv[2]
+raw = subprocess.check_output([
+    "ffprobe", "-v", "error", "-select_streams", "v:0",
+    "-show_entries", "frame=pict_type,pkt_size,pts_time",
+    "-of", "json", mp4_path
+])
+frames = json.loads(raw).get("frames", [])
+assert frames, f"Nenhum frame encontrado em {mp4_path}"
+dur = len(frames) / 30.0
+lines = []
+fid = 0
+for loop in range(2):
+    for i, f in enumerate(frames):
+        fid += 1
+        ftype = f.get("pict_type", "P")
+        fsize = max(1, int(f.get("pkt_size", 500)))
+        pkts = max(1, math.ceil(fsize / 1024))
+        t = loop * dur + float(f.get("pts_time", i / 30.0)) + (1.0 / 30.0)
+        lines.append(f"{fid} {ftype} {fsize} {pkts} {t:.6f}")
+with open(out_path, "w") as fp:
+    fp.write("\n".join(lines) + "\n")
+print(f"Trace gerado: {out_path} ({len(lines)} frames)")
+PYEOF
+
 # 0. Preparar traces de vídeo H.264 para cada bitrate no volume persistente ./results
 echo ">>> [0/2] Garantindo codificação de vídeo H.264 para bitrates: $BITRATES..."
 for BR in $BITRATES; do
@@ -32,9 +58,7 @@ for BR in $BITRATES; do
         if [ ! -s '$TRACE_IN_CONTAINER' ]; then
             echo 'Codificando akiyo_cif.y4m para /tmp/akiyo_h264_${BR}.mp4 (libx264 ${BR})...'
             ffmpeg -y -v error -i akiyo_cif.y4m -c:v libx264 -b:v ${BR} -bf 0 -g 30 -an /tmp/akiyo_h264_${BR}.mp4
-            MP4Box -hint -mtu 1024 -fps 30 /tmp/akiyo_h264_${BR}.mp4 >/dev/null 2>&1
-            mp4trace -f /tmp/akiyo_h264_${BR}.mp4 > '$TRACE_IN_CONTAINER'
-            echo 'Trace st_akiyo_h264_${BR}.st pronto.'
+            python3 /sim/ns-3.48/results/tema4_energia_qoe/gen_trace.py /tmp/akiyo_h264_${BR}.mp4 '$TRACE_IN_CONTAINER'
         fi
     "
 done
