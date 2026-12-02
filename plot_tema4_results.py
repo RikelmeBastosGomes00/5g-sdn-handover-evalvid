@@ -127,87 +127,167 @@ def main():
     print(f"[OK] Gráfico de QoE gerado: {qoe_png}")
 
     # =========================================================================
-    # GRÁFICO 3: Painel Consolidado 2x2 (Padrão Artigo SBC)
+    # GRÁFICO 3: Painel Consolidado 2x3 (Padrão Artigo SBC - sem eixos duplos)
     # =========================================================================
-    fig_all, ((p1, p2), (p3, p4)) = plt.subplots(2, 2, figsize=(11, 8.5))
+    fig_all, axes_all = plt.subplots(2, 3, figsize=(15, 8.5))
+    (p1, p2, p3), (p4, p5, p6) = axes_all
 
-    # P1: Consumo de Energia vs Economia
-    p1.bar(x, df['energia_joules'], width, color='#3b82f6', edgecolor='black', linewidth=1)
-    p1.set_ylabel('Consumo Total (Joules)', color='#1d4ed8', fontweight='bold')
+    # (a) Consumo de Energia
+    b1 = p1.bar(x, df['energia_joules'], width, color=cores_cenarios, edgecolor='black', linewidth=1)
+    p1.set_ylabel('Consumo Total (Joules)', fontweight='bold')
     p1.set_xticks(x)
-    p1.set_xticklabels(cenarios, fontweight='bold')
-    p1.set_title('(a) Consumo Energético (Modelo EARTH)', fontweight='bold')
-    for idx, row in df.iterrows():
-        p1.text(idx, row['energia_joules'] * 0.5, f"{row['energia_joules']:.1f} J\n(-{row['economia_pct']:.1f}%)", ha='center', va='center', color='white', fontweight='bold')
+    p1.set_xticklabels(cenarios, fontweight='bold', fontsize=9.5)
+    p1.set_title('(a) Consumo Energético (EARTH)', fontweight='bold')
+    p1.set_ylim(0, max(1.0, df['energia_joules'].max()) * 1.22)
+    for idx_r, bar in enumerate(b1):
+        yval = bar.get_height()
+        eco = df['economia_pct'].iloc[idx_r]
+        lbl = f"{yval:.1f} J" + (f"\n(-{eco:.1f}%)" if idx_r == 1 and eco > 0 else "")
+        p1.text(bar.get_x() + bar.get_width()/2.0, yval + max(1.0, df['energia_joules'].max()) * 0.03,
+                lbl, ha='center', va='bottom', fontweight='bold', fontsize=9)
 
-    # P2: Perda de Pacotes
-    p2.bar(x, df['perda_pct'], width, color=cores_cenarios, edgecolor='black', linewidth=1)
-    p2.axhline(2.0, color='red', linestyle='--', linewidth=1.2, label='Limiar Vídeo (2%)')
-    p2.set_ylabel('Perda de Pacotes (%)', color='#b91c1c', fontweight='bold')
+    # (b) Perda de Pacotes
+    b2 = p2.bar(x, df['perda_pct'], width, color=cores_cenarios, edgecolor='black', linewidth=1)
+    p2.axhline(2.0, color='#b91c1c', linestyle='--', linewidth=1.4, label='Limite Vídeo (2%)')
+    p2.set_ylabel('Perda de Pacotes (%)', fontweight='bold')
     p2.set_xticks(x)
-    p2.set_xticklabels(cenarios, fontweight='bold')
-    p2.set_title('(b) Descarte de Pacotes no Backhaul', fontweight='bold')
-    p2.legend(loc='upper right')
+    p2.set_xticklabels(cenarios, fontweight='bold', fontsize=9.5)
+    p2.set_title('(b) Perda de Pacotes no Backhaul', fontweight='bold')
+    p2.set_ylim(0, max(10.0, df['perda_pct'].max() * 1.25))
+    p2.legend(loc='upper right', fontsize=8.5)
+    for bar in b2:
+        yval = bar.get_height()
+        p2.text(bar.get_x() + bar.get_width()/2.0, yval + max(0.3, df['perda_pct'].max() * 0.03),
+                f"{yval:.2f}%", ha='center', va='bottom', fontweight='bold', fontsize=9)
 
-    # P3: Atraso Fim-a-Fim e Jitter
-    p3.bar(x - 0.15, df['atraso_ms'], 0.3, label='Atraso Médio (ms)', color='#f59e0b', edgecolor='black')
-    p3.bar(x + 0.15, jitter_vals, 0.3, label='Jitter (ms)', color='#8b5cf6', edgecolor='black')
-    p3.set_ylabel('Tempo (ms)', fontweight='bold')
+    # (c) Atraso Médio
+    b3 = p3.bar(x, df['atraso_ms'], width, color=cores_cenarios, edgecolor='black', linewidth=1)
+    p3.axhline(50.0, color='#c2410c', linestyle='--', linewidth=1.4, label='Limiar (50 ms)')
+    p3.set_ylabel('Atraso Médio (ms)', fontweight='bold')
     p3.set_xticks(x)
-    p3.set_xticklabels(cenarios, fontweight='bold')
-    p3.set_title('(c) Métricas Temporais de QoS', fontweight='bold')
-    p3.legend(loc='upper right')
+    p3.set_xticklabels(cenarios, fontweight='bold', fontsize=9.5)
+    p3.set_title('(c) Latência Fim-a-Fim', fontweight='bold')
+    p3.set_ylim(0, max(65.0, df['atraso_ms'].max() * 1.25))
+    p3.legend(loc='upper right', fontsize=8.5)
+    for bar in b3:
+        yval = bar.get_height()
+        p3.text(bar.get_x() + bar.get_width()/2.0, yval + max(1.0, df['atraso_ms'].max() * 0.03),
+                f"{yval:.1f} ms", ha='center', va='bottom', fontweight='bold', fontsize=9)
 
-    # P4: MOS e PSNR
-    p4.bar(x - 0.15, df['mos'], 0.3, label='MOS (1 a 5)', color='#10b981', edgecolor='black')
-    p4.set_ylabel('MOS', color='#047857', fontweight='bold')
+    # (d) Jitter
+    b4 = p4.bar(x, jitter_vals, width, color=cores_cenarios, edgecolor='black', linewidth=1)
+    p4.axhline(10.0, color='#4338ca', linestyle='--', linewidth=1.4, label='Limiar Buffer (10 ms)')
+    p4.set_ylabel('Jitter (ms)', fontweight='bold')
     p4.set_xticks(x)
-    p4.set_xticklabels(cenarios, fontweight='bold')
-    p4.set_title('(d) Síntese de QoE (MOS e PSNR)', fontweight='bold')
-    p4.set_ylim(0, 5.5)
+    p4.set_xticklabels(cenarios, fontweight='bold', fontsize=9.5)
+    p4.set_title('(d) Jitter de Transmissão', fontweight='bold')
+    p4.set_ylim(0, max(12.0, max(jitter_vals) * 1.28))
+    p4.legend(loc='upper right', fontsize=8.5)
+    for bar in b4:
+        yval = bar.get_height()
+        p4.text(bar.get_x() + bar.get_width()/2.0, yval + max(0.2, max(jitter_vals) * 0.03),
+                f"{yval:.2f} ms", ha='center', va='bottom', fontweight='bold', fontsize=9)
 
-    p4_twin = p4.twinx()
-    p4_twin.plot(x, df['psnr_db'], color='#0369a1', marker='s', linewidth=2.5, markersize=8, label='PSNR (dB)')
-    p4_twin.set_ylabel('PSNR (dB)', color='#0369a1', fontweight='bold')
-    p4_twin.set_ylim(15, 45)
+    # (e) MOS Estimado
+    b5 = p5.bar(x, df['mos'], width, color=cores_cenarios, edgecolor='black', linewidth=1)
+    p5.axhline(3.0, color='#b91c1c', linestyle='--', linewidth=1.4, label='Mínimo Aceitável (3.0)')
+    p5.set_ylabel('MOS Estimado (1 a 5)', fontweight='bold')
+    p5.set_xticks(x)
+    p5.set_xticklabels(cenarios, fontweight='bold', fontsize=9.5)
+    p5.set_title('(e) Qualidade Subjetiva (MOS)', fontweight='bold')
+    p5.set_ylim(0, 5.2)
+    p5.legend(loc='upper left', fontsize=8.5)
+    for bar in b5:
+        yval = bar.get_height()
+        p5.text(bar.get_x() + bar.get_width()/2.0, yval + 0.12,
+                f"{yval:.2f} / 5.0", ha='center', va='bottom', fontweight='bold', fontsize=9)
 
-    lines4_1, labels4_1 = p4.get_legend_handles_labels()
-    lines4_2, labels4_2 = p4_twin.get_legend_handles_labels()
-    p4.legend(lines4_1 + lines4_2, labels4_1 + labels4_2, loc='upper left')
+    # (f) PSNR Estimado
+    b6 = p6.bar(x, df['psnr_db'], width, color=cores_cenarios, edgecolor='black', linewidth=1)
+    p6.axhline(30.0, color='#b91c1c', linestyle='--', linewidth=1.4, label='Limiar Qualidade (30 dB)')
+    p6.set_ylabel('PSNR (dB)', fontweight='bold')
+    p6.set_xticks(x)
+    p6.set_xticklabels(cenarios, fontweight='bold', fontsize=9.5)
+    p6.set_title('(f) Qualidade Objetiva (PSNR)', fontweight='bold')
+    p6.set_ylim(0, 48.0)
+    p6.legend(loc='upper left', fontsize=8.5)
+    for bar in b6:
+        yval = bar.get_height()
+        p6.text(bar.get_x() + bar.get_width()/2.0, yval + 0.9,
+                f"{yval:.1f} dB", ha='center', va='bottom', fontweight='bold', fontsize=9)
 
+    fig_all.suptitle('Painel Comparativo Completo: Energia, QoS e QoE — Sem SDN vs. Com SDN', fontsize=13.5, fontweight='bold')
     painel_png = os.path.join(out_dir, "grafico_painel_completo_sbc.png")
     fig_all.savefig(painel_png, dpi=300)
     plt.close(fig_all)
     print(f"[OK] Painel Geral SBC gerado: {painel_png}")
 
-    # Manter retrocompatibilidade com grafico_energia_vs_qoe.png
+    # =========================================================================
+    # GRÁFICO 4: Energia vs. QoE em Barras Claras (2x2 com legendas e rótulos)
+    # =========================================================================
     orig_png = os.path.join(out_dir, "grafico_energia_vs_qoe.png")
-    fig_qoe_orig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10, 4.2))
-    ax1.bar(x, df['energia_joules'], width, color='#3b82f6', alpha=0.85)
-    ax1.set_ylabel('Energia Consumida (Joules)', color='#1d4ed8', fontweight='bold')
-    ax1.set_xticks(x)
-    ax1.set_xticklabels(cenarios, fontweight='bold')
-    ax1.set_title('(a) Consumo Energético vs. MOS Estimado', fontweight='bold')
-    ax1_twin = ax1.twinx()
-    ax1_twin.plot(x, df['mos'], color='#f59e0b', marker='o', linewidth=2.5, markersize=8)
-    ax1_twin.axhline(3.0, color='red', linestyle='--', linewidth=1.2)
-    ax1_twin.set_ylabel('MOS Estimado', color='#b45309', fontweight='bold')
-    ax1_twin.set_ylim(1.0, 5.0)
+    fig_eq, ((eq1, eq2), (eq3, eq4)) = plt.subplots(2, 2, figsize=(11.5, 8.2))
 
-    ax2.bar(x, df['perda_pct'], width, color=cores_cenarios, alpha=0.85)
-    ax2.set_ylabel('Perda de Pacotes (%)', color='#dc2626', fontweight='bold')
-    ax2.set_xticks(x)
-    ax2.set_xticklabels(cenarios, fontweight='bold')
-    ax2.set_title('(b) Perda de Pacotes vs. PSNR (dB)', fontweight='bold')
-    ax2_twin = ax2.twinx()
-    ax2_twin.plot(x, df['psnr_db'], color='#059669', marker='s', linewidth=2.5, markersize=8)
-    ax2_twin.axhline(30.0, color='red', linestyle='--', linewidth=1.2)
-    ax2_twin.set_ylabel('PSNR (dB)', color='#059669', fontweight='bold')
-    ax2_twin.set_ylim(15.0, 45.0)
+    # (a) Consumo Energético
+    be1 = eq1.bar(x, df['energia_joules'], width, color=cores_cenarios, edgecolor='black', linewidth=1)
+    eq1.set_ylabel('Energia Consumida (Joules)', fontweight='bold')
+    eq1.set_xticks(x)
+    eq1.set_xticklabels(cenarios, fontweight='bold')
+    eq1.set_title('(a) Consumo Energético (Modelo EARTH)', fontweight='bold')
+    eq1.set_ylim(0, max(1.0, df['energia_joules'].max()) * 1.24)
+    for idx_r, bar in enumerate(be1):
+        yval = bar.get_height()
+        eco = df['economia_pct'].iloc[idx_r]
+        lbl = f"{yval:.1f} J" + (f"\n(-{eco:.1f}%)" if idx_r == 1 and eco > 0 else "")
+        eq1.text(bar.get_x() + bar.get_width()/2.0, yval + max(1.0, df['energia_joules'].max()) * 0.03,
+                 lbl, ha='center', va='bottom', fontweight='bold', fontsize=9.5)
 
-    fig_qoe_orig.savefig(orig_png, dpi=300)
-    plt.close(fig_qoe_orig)
-    print(f"[OK] Gráfico padrão gerado: {orig_png}")
+    # (b) MOS Estimado
+    be2 = eq2.bar(x, df['mos'], width, color=cores_cenarios, edgecolor='black', linewidth=1)
+    eq2.axhline(3.0, color='#b91c1c', linestyle='--', linewidth=1.5, label='Limiar Aceitável (MOS = 3.0)')
+    eq2.set_ylabel('MOS Estimado (Escala 1 a 5)', fontweight='bold')
+    eq2.set_xticks(x)
+    eq2.set_xticklabels(cenarios, fontweight='bold')
+    eq2.set_title('(b) Qualidade Percebida (MOS)', fontweight='bold')
+    eq2.set_ylim(0, 5.2)
+    eq2.legend(loc='upper left', fontsize=9, framealpha=0.92)
+    for bar in be2:
+        yval = bar.get_height()
+        eq2.text(bar.get_x() + bar.get_width()/2.0, yval + 0.12,
+                 f"{yval:.2f} / 5.0", ha='center', va='bottom', fontweight='bold', fontsize=9.5)
+
+    # (c) Perda de Pacotes
+    be3 = eq3.bar(x, df['perda_pct'], width, color=cores_cenarios, edgecolor='black', linewidth=1)
+    eq3.axhline(2.0, color='#b91c1c', linestyle='--', linewidth=1.5, label='Limite Tolerável Vídeo (2%)')
+    eq3.set_ylabel('Perda de Pacotes (%)', fontweight='bold')
+    eq3.set_xticks(x)
+    eq3.set_xticklabels(cenarios, fontweight='bold')
+    eq3.set_title('(c) Taxa de Perda de Pacotes', fontweight='bold')
+    eq3.set_ylim(0, max(10.0, df['perda_pct'].max() * 1.25))
+    eq3.legend(loc='upper right', fontsize=9, framealpha=0.92)
+    for bar in be3:
+        yval = bar.get_height()
+        eq3.text(bar.get_x() + bar.get_width()/2.0, yval + max(0.3, df['perda_pct'].max() * 0.03),
+                 f"{yval:.2f}%", ha='center', va='bottom', fontweight='bold', fontsize=9.5)
+
+    # (d) PSNR Estimado
+    be4 = eq4.bar(x, df['psnr_db'], width, color=cores_cenarios, edgecolor='black', linewidth=1)
+    eq4.axhline(30.0, color='#b91c1c', linestyle='--', linewidth=1.5, label='Limiar Qualidade ITU (30 dB)')
+    eq4.set_ylabel('PSNR (dB)', fontweight='bold')
+    eq4.set_xticks(x)
+    eq4.set_xticklabels(cenarios, fontweight='bold')
+    eq4.set_title('(d) Qualidade Objetiva do Vídeo (PSNR)', fontweight='bold')
+    eq4.set_ylim(0, 48.0)
+    eq4.legend(loc='upper left', fontsize=9, framealpha=0.92)
+    for bar in be4:
+        yval = bar.get_height()
+        eq4.text(bar.get_x() + bar.get_width()/2.0, yval + 0.9,
+                 f"{yval:.1f} dB", ha='center', va='bottom', fontweight='bold', fontsize=9.5)
+
+    fig_eq.suptitle('Eficiência Energética vs. Qualidade de Vídeo (QoE) — Sem SDN vs. Com SDN', fontsize=13.5, fontweight='bold')
+    fig_eq.savefig(orig_png, dpi=300)
+    plt.close(fig_eq)
+    print(f"[OK] Gráfico Energia vs. QoE gerado: {orig_png}")
 
 if __name__ == "__main__":
     main()
